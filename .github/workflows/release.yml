@@ -1,0 +1,180 @@
+name: Build and publish release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+
+      - name: Resolve and verify release version
+        id: release
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          GIT_REF: ${{ github.ref }}
+        run: |
+          $projectVersion = python -c "from steam_review_scraper_version import __version__; print(__version__)"
+          $tag = "v$projectVersion"
+
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Project version '$projectVersion' is not a valid release version."
+          }
+
+          if ($env:EVENT_NAME -eq "push") {
+            if ($env:REF_NAME -ne $tag) {
+              throw "Pushed tag '$env:REF_NAME' does not match project version '$projectVersion'."
+            }
+            $tagExists = $true
+          } else {
+            if ($env:GIT_REF -ne "refs/heads/main") {
+              throw "One-click releases must be run from the main branch."
+            }
+
+            git fetch --tags --force origin
+            $existingTag = git tag --list $tag
+            $tagExists = -not [string]::IsNullOrWhiteSpace($existingTag)
+
+            if ($tagExists) {
+              $tagCommit = (git rev-list -n 1 $tag).Trim()
+              $headCommit = (git rev-parse HEAD).Trim()
+              if ($tagCommit -ne $headCommit) {
+                throw "Tag '$tag' already exists on a different commit. Increase the project version before releasing."
+              }
+            }
+          }
+
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "tag_exists=$($tagExists.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+
+      - name: Install build dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements-build.txt
+
+      - name: Run offline tests
+        run: python test_steam_review_scraper.py
+
+      - name: Build Windows executables
+        run: |
+          python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
+          python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
+
+      - name: Verify packaged CLI
+        run: .\dist\steam-review-scraper-cli.exe --help
+
+      - name: Verify build outputs
+        shell: pwsh
+        run: |
+          $requiredFiles = @(
+            "dist\steam-review-scraper.exe",
+            "dist\steam-review-scraper-cli.exe"
+          )
+
+          foreach ($file in $requiredFiles) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Expected build output not found: $file"
+            }
+          }
+
+      - name: Create release archive and checksums
+        id: package
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          $archiveName = "steam-review-scraper-$env:RELEASE_TAG-windows-x64.zip"
+          $archivePath = Join-Path "dist" $archiveName
+
+          Compress-Archive -Path @(
+            "dist\steam-review-scraper.exe",
+            "dist\steam-review-scraper-cli.exe",
+            "README.md",
+            "CHANGELOG.md",
+            "LICENSE"
+          ) -DestinationPath $archivePath
+
+          Get-FileHash -Algorithm SHA256 @(
+            "dist\steam-review-scraper.exe",
+            "dist\steam-review-scraper-cli.exe",
+            $archivePath
+          ) |
+            ForEach-Object {
+              "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
+            } |
+            Set-Content -Encoding ascii "dist\SHA256SUMS.txt"
+
+          "archive=$archivePath" >> $env:GITHUB_OUTPUT
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: steam-review-scraper-${{ steps.release.outputs.tag }}-windows-x64
+          path: |
+            dist/steam-review-scraper.exe
+            dist/steam-review-scraper-cli.exe
+            ${{ steps.package.outputs.archive }}
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Generate build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            dist/steam-review-scraper.exe
+            dist/steam-review-scraper-cli.exe
+            ${{ steps.package.outputs.archive }}
+            dist/SHA256SUMS.txt
+
+      - name: Create release tag
+        if: github.event_name == 'workflow_dispatch' && steps.release.outputs.tag_exists != 'true'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a $env:RELEASE_TAG -m "steam-review-scraper $env:RELEASE_TAG"
+          git push origin $env:RELEASE_TAG
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          ARCHIVE_PATH: ${{ steps.package.outputs.archive }}
+        run: |
+          gh release create $env:RELEASE_TAG `
+            "dist\steam-review-scraper.exe#GUI version" `
+            "dist\steam-review-scraper-cli.exe#CLI version" `
+            "$env:ARCHIVE_PATH#Windows x64 package" `
+            "dist\SHA256SUMS.txt#SHA-256 checksums" `
+            --verify-tag `
+            --generate-notes `
+            --latest

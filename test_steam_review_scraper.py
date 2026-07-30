@@ -13,6 +13,7 @@ from unittest.mock import patch
 import pandas as pd
 import requests
 
+from steam_review_scraper_version import __version__
 from steam_review_scraper_core import (
     clean_review_content,
     estimate_time,
@@ -23,6 +24,7 @@ from steam_review_scraper_core import (
     get_steam_reviews,
     save_reviews,
     search_games,
+    validate_per_page,
 )
 
 
@@ -62,6 +64,9 @@ def make_review(review_id, steam_id, timestamp, text="测试", **overrides):
 
 
 class CoreOfflineTests(unittest.TestCase):
+    def test_version_is_semantic_version(self):
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+
     def test_extract_app_id(self):
         self.assertEqual(extract_app_id("730"), "730")
         self.assertEqual(
@@ -76,6 +81,14 @@ class CoreOfflineTests(unittest.TestCase):
         self.assertEqual(estimate_time(10, 0, 5, 3, 1), "未知")
         self.assertIn("秒", estimate_time(100, 100, 5, 999, 1))
         self.assertIn("分钟", estimate_time(1000, 100, 5, 3, 2))
+
+    def test_validate_per_page_enforces_steam_limit(self):
+        self.assertEqual(validate_per_page("100"), 100)
+        self.assertEqual(validate_per_page(1), 1)
+        for invalid in (0, 101, 1000, "abc", None):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    validate_per_page(invalid)
 
     def test_clean_review_content_is_complete_and_non_mutating(self):
         original = pd.DataFrame({"评测内容": ["a\x00\x01\x0bb\n\t", None]})

@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build outputs
+build/
+dist/
+*.spec.bak
+
+# Local application data and exports
+reviews/
+steam-review-scraper-config.json
+scraper_config.json
+steam-review-scraper-*.xlsx
+steam-review-scraper-*.csv
+steam-review-scraper-*.json
+
+# Editors and local tooling
+.claude/
+.idea/
+.vscode/
+*.user
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

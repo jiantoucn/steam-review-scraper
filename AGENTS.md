@@ -4,6 +4,9 @@
 
 The project has been renamed and standardized as `steam-review-scraper`.
 
+- Current version: `1.0.0` (release tag `v1.0.0`)
+- Version source: `steam_review_scraper_version.py`
+- Changelog: `CHANGELOG.md`
 - Public/product name: `steam-review-scraper`
 - Python modules use underscores because Python import names cannot contain hyphens:
   - `steam_review_scraper_core.py`
@@ -24,18 +27,19 @@ The project has been renamed and standardized as `steam-review-scraper`.
 
 Latest verification:
 
-- `python test_steam_review_scraper.py`: 12 offline tests passed; 1 optional Steam network smoke test skipped by default.
+- `python test_steam_review_scraper.py`: 14 offline tests passed; 1 optional Steam network smoke test skipped by default.
 - Both renamed PyInstaller builds succeeded.
 - The packaged CLI successfully fetched one App ID 730 review and exported/read back Excel.
 - The packaged GUI launched with the window title `steam-review-scraper`.
+- GitHub Actions now provide CI, scheduled Steam network testing, and one-click releases from `main`.
 
-Next GitHub setup tasks:
+GitHub release setup:
 
-1. Add a repository `.gitignore`.
-2. Add pinned runtime/build dependency files.
-3. Choose and add an open-source license; MIT was suggested but not selected.
-4. Add GitHub Actions for offline tests, Windows packaging, tag-driven releases, SHA-256 checksums, and artifact attestations.
-5. Use tags such as `v1.0.0` as the release version source.
+1. `.gitignore`, pinned dependency files, the MIT license, and all GitHub Actions workflows are present locally.
+2. The preferred release path is **Actions → Build and publish release → Run workflow**, with `main` selected.
+3. The release workflow reads `steam_review_scraper_version.py`, validates the version, runs tests, builds both Windows executables, generates the ZIP and SHA-256 checksums, creates the matching `v{version}` tag, attests the artifacts, and publishes the GitHub Release.
+4. Directly pushing a matching version tag such as `v1.0.0` remains supported.
+5. Never reuse, move, or overwrite an existing release tag. Increase the project version and update `CHANGELOG.md` before the next release.
 6. Do not commit `build/`, `dist/`, `reviews/`, `__pycache__/`, `.claude/`, or `steam-review-scraper-config.json`.
 
 ## Project overview
@@ -215,6 +219,15 @@ Exception (generic) → log + retry
 
 ## Development conventions
 
+- Follow Semantic Versioning. Update `steam_review_scraper_version.py` and `CHANGELOG.md` together for every release.
+- Every user-visible change must be recorded in `CHANGELOG.md` under the target version before publishing.
+- Automatically update the project version whenever implementing a user-visible change after a release: use a patch bump for backward-compatible fixes, a minor bump for backward-compatible features, and a major bump for breaking changes.
+- Documentation-only, CI-only, test-only, and internal development changes do not normally require a version bump.
+- If the current version has not been released yet, keep new changes under that version unless the user explicitly requests a different release boundary.
+- Release tags must exactly match `v{__version__}`; the release workflow rejects mismatches.
+- For a one-click release, first push the intended release commit to `main` and wait for CI, then run **Build and publish release** manually from the Actions page with `main` selected.
+- The one-click workflow must remain restricted to `main`; it automatically creates the version tag only after tests, packaging, checksum generation, and artifact attestation succeed.
+- If the intended version tag already exists on another commit, stop and increase the project version. Never force-update a release tag.
 - **每次修改 GUI 代码后必须重新打包 .exe**，否则用户拿到的还是旧版本
 - GUI 打包: `pyinstaller "steam-review-scraper.spec"`
 - CLI 打包: `pyinstaller "steam-review-scraper-cli.spec"`
@@ -234,6 +247,8 @@ Exception (generic) → log + retry
 steam_review_scraper_core.py   # 核心模块（共享逻辑）
 steam_review_scraper_gui.py    # GUI 版本（界面）
 steam_review_scraper_cli.py    # CLI 版本（入口）
+steam_review_scraper_version.py # 版本号唯一来源
+CHANGELOG.md               # 版本更新记录
 steam-review-scraper.ico       # 打包图标
 steam-review-scraper-config.json # 用户配置（自动生成）
 dist/                     # 打包后的 .exe 文件

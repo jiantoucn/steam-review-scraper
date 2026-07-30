@@ -1,5 +1,8 @@
 # steam-review-scraper
 
+[![CI](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/ci.yml/badge.svg)](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/ci.yml)
+[![Steam network smoke test](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/network-smoke.yml/badge.svg)](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/network-smoke.yml)
+
 [中文](#中文) | [English](#english)
 
 一个带有图形界面和命令行界面的 Steam 用户评测抓取工具。支持多语言、筛选、批量任务、代理、增量更新，以及 Excel、CSV 和 JSON 导出。
@@ -33,15 +36,19 @@ An unofficial Steam user review scraper with both GUI and CLI interfaces. It sup
 
 普通用户建议从仓库的 [Releases](../../releases) 页面下载：
 
+当前稳定版本：`v1.0.0`
+
 - `steam-review-scraper.exe`：图形界面版本
 - `steam-review-scraper-cli.exe`：命令行版本
+- `steam-review-scraper-vX.Y.Z-windows-x64.zip`：包含两个版本的完整压缩包
+- `SHA256SUMS.txt`：发布文件的 SHA-256 校验值
 
 ### 从源码运行
 
 需要 Python 3.11 或更高版本。
 
 ```bash
-python -m pip install requests pandas openpyxl
+python -m pip install -r requirements.txt
 ```
 
 启动图形界面：
@@ -126,10 +133,10 @@ python test_steam_review_scraper.py
 
 ### 打包
 
-安装 PyInstaller：
+安装固定版本的运行和构建依赖：
 
 ```bash
-python -m pip install pyinstaller
+python -m pip install -r requirements-build.txt
 ```
 
 构建 Windows 图形界面和命令行程序：
@@ -141,19 +148,45 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 
 构建结果位于 `dist/`。
 
+### 自动化测试与发布
+
+仓库包含三套 GitHub Actions：
+
+- `CI`：每次推送到 `main` 或创建 Pull Request 时，在 Python 3.11、3.12 和 3.13 上运行离线测试。
+- `Steam network smoke test`：每周一运行一次，也可以在 Actions 页面手动运行。
+- `Build and publish release`：点击一次即可自动读取项目版本、创建标签、测试、构建两个 Windows 程序、生成 ZIP 和 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
+
+推荐的一键发布方式：
+
+1. 确认 `main` 分支中的版本号和 `CHANGELOG.md` 已更新并推送。
+2. 打开仓库的 **Actions** 页面。
+3. 选择 **Build and publish release**。
+4. 点击 **Run workflow**，分支保持为 `main`，再次点击绿色的 **Run workflow**。
+
+工作流会自动读取 `steam_review_scraper_version.py`，创建相应的版本标签并发布 Release。已有版本不会被覆盖；发布新版本前必须先更新代码版本和 `CHANGELOG.md`。
+
 ### 项目结构
 
 ```text
 steam_review_scraper_core.py    核心 API、处理、导出和 CLI 逻辑
 steam_review_scraper_gui.py     tkinter 图形界面
 steam_review_scraper_cli.py     CLI 入口
+steam_review_scraper_version.py 项目版本号的唯一来源
 test_steam_review_scraper.py    离线测试和可选网络测试
 steam-review-scraper.spec       GUI PyInstaller 配置
 steam-review-scraper-cli.spec   CLI PyInstaller 配置
 steam-review-scraper.ico        Windows 程序图标
+requirements.txt                固定版本的运行依赖
+requirements-build.txt          固定版本的打包依赖
+CHANGELOG.md                    版本更新记录
+.github/workflows/              自动测试、联网测试和发布流程
 ```
 
 用户设置保存在 `steam-review-scraper-config.json`。该文件可能包含本地路径或代理地址，不建议提交到公开仓库。
+
+### 许可证
+
+本项目使用 [MIT License](LICENSE)。
 
 ---
 
@@ -177,15 +210,19 @@ steam-review-scraper.ico        Windows 程序图标
 
 Most users should download a prebuilt binary from [Releases](../../releases):
 
+Current stable version: `v1.0.0`
+
 - `steam-review-scraper.exe`: graphical interface
 - `steam-review-scraper-cli.exe`: command-line interface
+- `steam-review-scraper-vX.Y.Z-windows-x64.zip`: complete archive containing both versions
+- `SHA256SUMS.txt`: SHA-256 checksums for the release files
 
 ### Run from source
 
 Python 3.11 or newer is required.
 
 ```bash
-python -m pip install requests pandas openpyxl
+python -m pip install -r requirements.txt
 ```
 
 Launch the GUI:
@@ -270,10 +307,10 @@ python test_steam_review_scraper.py
 
 ### Build
 
-Install PyInstaller:
+Install the pinned runtime and build dependencies:
 
 ```bash
-python -m pip install pyinstaller
+python -m pip install -r requirements-build.txt
 ```
 
 Build both Windows applications:
@@ -285,16 +322,38 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 
 Build outputs are written to `dist/`.
 
+### Automated testing and releases
+
+The repository includes three GitHub Actions workflows:
+
+- `CI` runs the offline suite on Python 3.11, 3.12, and 3.13 for pushes to `main` and pull requests.
+- `Steam network smoke test` runs every Monday and can also be started manually.
+- `Build and publish release` is a one-click workflow that reads the project version, creates the tag, tests and builds both Windows applications, creates a ZIP archive and SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
+
+Recommended one-click release:
+
+1. Ensure the version and `CHANGELOG.md` on `main` are updated and pushed.
+2. Open the repository's **Actions** page.
+3. Select **Build and publish release**.
+4. Click **Run workflow**, keep `main` selected, and click the green **Run workflow** button.
+
+The workflow reads `steam_review_scraper_version.py`, creates the matching version tag, and publishes the Release. Existing releases are not overwritten; update the project version and `CHANGELOG.md` before publishing another version.
+
 ### Project layout
 
 ```text
 steam_review_scraper_core.py    Shared API, processing, export, and CLI logic
 steam_review_scraper_gui.py     tkinter GUI
 steam_review_scraper_cli.py     CLI entry point
+steam_review_scraper_version.py Single source of truth for the project version
 test_steam_review_scraper.py    Offline tests and optional network smoke test
 steam-review-scraper.spec       GUI PyInstaller configuration
 steam-review-scraper-cli.spec   CLI PyInstaller configuration
 steam-review-scraper.ico        Windows application icon
+requirements.txt                Pinned runtime dependencies
+requirements-build.txt          Pinned packaging dependencies
+CHANGELOG.md                    Release history
+.github/workflows/              CI, network smoke test, and release workflows
 ```
 
 User settings are stored in `steam-review-scraper-config.json`. It may contain local paths or proxy addresses and should not be committed to a public repository.
@@ -305,4 +364,4 @@ Issues and pull requests are welcome. Please run the offline test suite before s
 
 ### License
 
-No open-source license has been selected yet. Add a license before accepting external contributions or publishing reusable distributions.
+This project is licensed under the [MIT License](LICENSE).

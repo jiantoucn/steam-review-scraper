@@ -18,6 +18,8 @@ from datetime import datetime
 import requests
 import pandas as pd
 
+from steam_review_scraper_version import __version__ as APP_VERSION
+
 if sys.platform == 'win32':
     try:
         sys.stdout.reconfigure(encoding='utf-8')
@@ -31,6 +33,7 @@ if sys.platform == 'win32':
 CONFIG_FILE = 'steam-review-scraper-config.json'
 LEGACY_CONFIG_FILE = 'scraper_config.json'
 OUTPUT_PREFIX = 'steam-review-scraper'
+MAX_REVIEWS_PER_REQUEST = 100
 
 if getattr(sys, 'frozen', False):
     TOOL_DIR = os.path.dirname(sys.executable)
@@ -163,6 +166,20 @@ def get_review_count(app_id, language='all', review_type='all', purchase_type='a
     return 0
 
 
+def validate_per_page(value):
+    """Return a valid Steam page size or raise a user-facing ValueError."""
+    try:
+        per_page = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("每次请求数量必须为整数") from exc
+    if not 1 <= per_page <= MAX_REVIEWS_PER_REQUEST:
+        raise ValueError(
+            f"每次请求数量必须在 1 到 {MAX_REVIEWS_PER_REQUEST} 之间"
+            f"（Steam API 单次上限为 {MAX_REVIEWS_PER_REQUEST}）"
+        )
+    return per_page
+
+
 def estimate_time(total_reviews, per_page, interval, jitter, selected_langs_count):
     if total_reviews <= 0 or per_page <= 0 or selected_langs_count <= 0:
         return "未知"
@@ -195,7 +212,7 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
         raise ValueError("app_id 必须是纯数字")
     if max_reviews is not None and max_reviews < 0:
         raise ValueError("max_reviews 不能为负数")
-    per_page = max(1, min(int(per_page), 100))
+    per_page = max(1, min(int(per_page), MAX_REVIEWS_PER_REQUEST))
     interval = max(0.0, float(interval))
     jitter = max(0.0, float(jitter))
     retry_count = max(0, int(retry_count))
@@ -527,6 +544,8 @@ def run_cli():
         )
     )
 
+    parser.add_argument('--version', action='version',
+                        version=f'steam-review-scraper {APP_VERSION}')
     parser.add_argument('--app-id', '-a', type=str, required=True,
                         help='Steam App ID 或 Steam 商店 URL')
     parser.add_argument('--max-reviews', '-n', type=int, default=0,
@@ -618,7 +637,10 @@ def run_cli():
 
     # --- 设置参数 ---
     limit = args.max_reviews if args.max_reviews > 0 else None
-    per_page = max(1, min(100, args.per_page))
+    try:
+        per_page = validate_per_page(args.per_page)
+    except ValueError as exc:
+        parser.error(str(exc))
     day_range = str(args.day_range * 86400) if args.day_range else None
 
     def log(msg):

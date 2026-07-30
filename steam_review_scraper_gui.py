@@ -17,11 +17,12 @@ import pandas as pd
 
 # 从核心模块导入所有公共 API
 from steam_review_scraper_core import (
-    CONFIG_FILE, LEGACY_CONFIG_FILE, OUTPUT_PREFIX, REVIEWS_DIR,
+    APP_VERSION, CONFIG_FILE, LEGACY_CONFIG_FILE, OUTPUT_PREFIX, REVIEWS_DIR,
+    MAX_REVIEWS_PER_REQUEST,
     LANGUAGES, REVIEW_TYPES, PURCHASE_TYPES, FILTER_TYPES,
     SORT_DIRECTIONS, OUTPUT_FORMATS,
     extract_app_id, get_game_name, search_games, get_review_count,
-    estimate_time, get_steam_reviews, save_reviews,
+    estimate_time, get_steam_reviews, save_reviews, validate_per_page,
     get_latest_scrape_date, get_oldest_scrape_date,
     get_system_proxy,
 )
@@ -30,7 +31,7 @@ from steam_review_scraper_core import (
 class SteamReviewApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("steam-review-scraper")
+        self.root.title(f"steam-review-scraper v{APP_VERSION}")
         self.root.geometry("920x780")
         self.root.resizable(True, True)
         self.root.minsize(760, 640)
@@ -135,10 +136,12 @@ class SteamReviewApp:
         filter_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
         advanced_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
         fields_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
+        about_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
         notebook.add(basic_tab, text=" 任务与输出 ")
         notebook.add(filter_tab, text=" 筛选与语言 ")
         notebook.add(advanced_tab, text=" 请求与代理 ")
         notebook.add(fields_tab, text=" 导出字段 ")
+        notebook.add(about_tab, text=" 关于 ")
 
         basic = ttk.LabelFrame(basic_tab, text="抓取目标", padding=10)
         basic.pack(fill=tk.X, pady=(0, 10))
@@ -263,9 +266,10 @@ class SteamReviewApp:
         req_frame.pack(fill=tk.X, pady=(0, 10))
         ttk.Label(req_frame, text="每次请求", style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
         self.per_page_var = tk.StringVar(value='100')
-        ttk.Spinbox(req_frame, from_=1, to=100, textvariable=self.per_page_var,
+        ttk.Spinbox(req_frame, from_=1, to=MAX_REVIEWS_PER_REQUEST, textvariable=self.per_page_var,
                     width=7).grid(row=0, column=1, padx=(8, 4))
-        ttk.Label(req_frame, text="条", style='Surface.TLabel').grid(row=0, column=2)
+        ttk.Label(req_frame, text="条（Steam 上限 100）",
+                  style='Surface.Muted.TLabel').grid(row=0, column=2)
         ttk.Label(req_frame, text="请求间隔", style='Surface.TLabel').grid(
             row=0, column=3, padx=(24, 0))
         self.interval_var = tk.StringVar(value='5')
@@ -319,6 +323,24 @@ class SteamReviewApp:
             fields_frame.columnconfigure(column, weight=1)
         ttk.Label(fields_tab, text="作者 ID 和发布日期会在内部用于去重，即使未导出也不会影响结果。",
                   style='Surface.Muted.TLabel').pack(anchor=tk.W, pady=(8, 0))
+
+        about_frame = ttk.LabelFrame(about_tab, text="项目信息", padding=12)
+        about_frame.pack(fill=tk.X)
+        about_rows = [
+            ("名称", "steam-review-scraper"),
+            ("版本", f"v{APP_VERSION}"),
+            ("开发者", "jiantoucn"),
+            ("使用模型", "5.6 Sol、DeepSeek V4、MiMo V2.5 Pro"),
+            ("开发软件", "TRAE、Claude Code、Codex"),
+            ("许可证", "MIT License"),
+            ("项目地址", "github.com/jiantoucn/steam-review-scraper"),
+        ]
+        for row, (label, value) in enumerate(about_rows):
+            ttk.Label(about_frame, text=label, style='Surface.Muted.TLabel').grid(
+                row=row, column=0, sticky=tk.NW, padx=(0, 18), pady=4)
+            ttk.Label(about_frame, text=value, style='Surface.TLabel').grid(
+                row=row, column=1, sticky=tk.W, pady=4)
+        about_frame.columnconfigure(1, weight=1)
 
         btn_frame = ttk.Frame(main)
         btn_frame.pack(fill=tk.X, pady=(0, 8))
@@ -518,7 +540,7 @@ class SteamReviewApp:
         self.game_name_var.set("查询中...")
 
         try:
-            per_page = max(1, int(self.per_page_var.get()))
+            per_page = validate_per_page(self.per_page_var.get())
         except ValueError:
             per_page = 100
         try:
@@ -620,9 +642,10 @@ class SteamReviewApp:
 
     def _get_scraper_params(self):
         try:
-            per_page = max(1, min(100, int(self.per_page_var.get())))
-        except ValueError:
-            per_page = 100
+            per_page = validate_per_page(self.per_page_var.get())
+        except ValueError as exc:
+            messagebox.showwarning("请求数量无效", str(exc))
+            return None
         try:
             interval = max(0.1, float(self.interval_var.get()))
         except ValueError:
@@ -656,6 +679,10 @@ class SteamReviewApp:
             messagebox.showwarning("提示", "请至少选择一种语言")
             return
 
+        params = self._get_scraper_params()
+        if params is None:
+            return
+
         self.stop_event.clear()
         self.is_running = True
         self.df = None
@@ -676,7 +703,6 @@ class SteamReviewApp:
         dr = self._get_day_range()
         fmt = self._get_fmt_key()
         save_dir = self.save_dir_var.get()
-        params = self._get_scraper_params()
         selected_fields = self._get_selected_fields()
 
         self._save_config()
