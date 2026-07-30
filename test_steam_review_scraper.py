@@ -3,11 +3,14 @@
 默认全部离线运行；设置 RUN_STEAM_NETWORK_TESTS=1 可额外验证 Steam API 连通性。
 """
 import json
+import io
 import os
+import string
 import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import pandas as pd
@@ -27,7 +30,18 @@ from steam_review_scraper_core import (
     save_reviews,
     search_games,
     parse_semantic_version,
+    run_cli,
     validate_per_page,
+)
+from steam_review_scraper_i18n import (
+    ENUM_LABELS,
+    FIELD_LABELS,
+    SUPPORTED_LOCALES,
+    TRANSLATIONS,
+    enum_labels,
+    field_labels,
+    normalize_locale,
+    tr,
 )
 
 
@@ -67,6 +81,73 @@ def make_review(review_id, steam_id, timestamp, text="测试", **overrides):
 
 
 class CoreOfflineTests(unittest.TestCase):
+    def test_i18n_catalogs_are_complete_and_keep_canonical_fields(self):
+        self.assertEqual(normalize_locale("en_US"), "en")
+        self.assertEqual(normalize_locale("zh_Hans"), "zh-CN")
+        self.assertEqual(normalize_locale("unsupported"), "zh-CN")
+        self.assertEqual(set(TRANSLATIONS["zh-CN"]), set(TRANSLATIONS["en"]))
+
+        formatter = string.Formatter()
+        for key in TRANSLATIONS["zh-CN"]:
+            placeholders = []
+            for locale in SUPPORTED_LOCALES:
+                placeholders.append({
+                    field_name
+                    for _, field_name, _, _ in formatter.parse(
+                        TRANSLATIONS[locale][key]
+                    )
+                    if field_name
+                })
+            self.assertEqual(
+                placeholders[0], placeholders[1],
+                f"placeholder mismatch for {key}",
+            )
+
+        for group, localized in ENUM_LABELS.items():
+            self.assertEqual(
+                set(localized["zh-CN"]),
+                set(localized["en"]),
+                group,
+            )
+        self.assertEqual(set(FIELD_LABELS["zh-CN"]), set(FIELD_LABELS["en"]))
+        self.assertEqual(field_labels("en")["评测内容"], "Review")
+        self.assertEqual(enum_labels("sort_directions", "en")["desc"], "Newest first")
+        self.assertEqual(tr("en", "time_seconds", seconds=5), "About 5 seconds")
+
+    def test_english_core_messages_and_cli_help(self):
+        self.assertEqual(
+            estimate_time(100, 100, 5, 0, 1, locale="en"),
+            "About 5 seconds",
+        )
+        with self.assertRaisesRegex(ValueError, "between 1 and 100"):
+            validate_per_page(1000, locale="en")
+        with self.assertRaisesRegex(ValueError, "digits only"):
+            get_steam_reviews("not-an-id", locale="en")
+
+        output = io.StringIO()
+        with self.assertRaises(SystemExit) as exit_context:
+            with redirect_stdout(output):
+                run_cli(["--ui-language", "en", "--help"])
+        self.assertEqual(exit_context.exception.code, 0)
+        help_text = output.getvalue()
+        self.assertIn("Steam App ID or Steam store URL", help_text)
+        self.assertIn("Example:", help_text)
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_english_scraper_log_messages(self, mock_get):
+        mock_get.return_value = FakeResponse({
+            "success": 1,
+            "reviews": [],
+            "cursor": None,
+        })
+        messages = []
+        frame, _ = get_steam_reviews(
+            "730", interval=0, log_func=messages.append, locale="en"
+        )
+        self.assertTrue(frame.empty)
+        self.assertTrue(messages[0].startswith("[Start]"))
+        self.assertIn("No more reviews", messages[-1])
+
     def test_version_is_semantic_version(self):
         self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
 

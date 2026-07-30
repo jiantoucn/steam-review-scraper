@@ -28,11 +28,25 @@ from steam_review_scraper_core import (
     get_latest_scrape_date, get_oldest_scrape_date,
     get_system_proxy, get_latest_github_release, compare_versions,
 )
+from steam_review_scraper_i18n import (
+    DEFAULT_LOCALE,
+    SUPPORTED_LOCALES,
+    enum_labels,
+    field_labels,
+    normalize_locale,
+)
+
+
+def resource_path(name):
+    """Resolve bundled and source-tree assets."""
+    base_dir = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_dir, name)
 
 
 class SteamReviewApp:
     def __init__(self, root):
         self.root = root
+        self.ui_language = self._load_saved_ui_language()
         self.root.title(f"steam-review-scraper v{APP_VERSION}")
         self.root.geometry("920x780")
         self.root.resizable(True, True)
@@ -46,11 +60,84 @@ class SteamReviewApp:
         # 工作线程只读取这些普通布尔值，避免跨线程访问 tkinter Variable。
         self.incremental_enabled = False
         self.resume_enabled = False
+        self._app_icon = None
+
+        try:
+            self._app_icon = tk.PhotoImage(file=resource_path('steam-review-scraper.png'))
+            self.root.iconphoto(True, self._app_icon)
+        except tk.TclError:
+            pass
 
         self._configure_styles()
         self._build_ui()
         self._load_config()
         self._poll_log_queue()
+
+    def _t(self, zh_text, en_text):
+        return en_text if self.ui_language == 'en' else zh_text
+
+    def _load_saved_ui_language(self):
+        for config_path in (CONFIG_FILE, LEGACY_CONFIG_FILE):
+            if not os.path.exists(config_path):
+                continue
+            try:
+                with open(config_path, 'r', encoding='utf-8') as handle:
+                    return normalize_locale(json.load(handle).get('ui_language'))
+            except (OSError, ValueError, TypeError):
+                continue
+        return DEFAULT_LOCALE
+
+    def _enum_values(self, group):
+        return list(enum_labels(group, self.ui_language).values())
+
+    def _enum_display(self, group, key):
+        return enum_labels(group, self.ui_language)[key]
+
+    def _enum_key(self, group, value, default):
+        for locale in SUPPORTED_LOCALES:
+            for key, label in enum_labels(group, locale).items():
+                if value == label:
+                    return key
+        return value if value in enum_labels(group, DEFAULT_LOCALE) else default
+
+    def _day_range_labels(self, locale=None):
+        selected = normalize_locale(locale or self.ui_language)
+        if selected == 'en':
+            return {
+                None: 'All time',
+                7: 'Last 7 days',
+                30: 'Last 30 days',
+                90: 'Last 90 days',
+                180: 'Last 180 days',
+                365: 'Last 365 days',
+            }
+        return {
+            None: '全部',
+            7: '最近7天',
+            30: '最近30天',
+            90: '最近90天',
+            180: '最近180天',
+            365: '最近365天',
+        }
+
+    def _change_ui_language(self, event=None):
+        label = self.ui_language_var.get()
+        new_locale = 'en' if label == 'English' else 'zh-CN'
+        if new_locale == self.ui_language:
+            return
+        if self.is_running:
+            messagebox.showwarning(
+                self._t('提示', 'Notice'),
+                self._t('请在抓取完成后切换界面语言', 'Please change the interface language after scraping finishes.'),
+            )
+            self.ui_language_var.set('English' if self.ui_language == 'en' else '简体中文')
+            return
+        self.ui_language = new_locale
+        self._save_config()
+        for child in self.root.winfo_children():
+            child.destroy()
+        self._build_ui()
+        self._load_config()
 
     def _configure_styles(self):
         """集中配置颜色和间距，避免依赖第三方主题。"""
@@ -125,12 +212,36 @@ class SteamReviewApp:
 
         header = ttk.Frame(main)
         header.pack(fill=tk.X, pady=(0, 12))
-        ttk.Label(header, text="steam-review-scraper", style='Title.TLabel').pack(anchor=tk.W)
+        title_area = ttk.Frame(header)
+        title_area.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Label(title_area, text="steam-review-scraper", style='Title.TLabel').pack(anchor=tk.W)
         ttk.Label(
-            header,
-            text="搜索游戏、精细筛选评测，并自动导出为结构化文件",
+            title_area,
+            text=self._t(
+                "搜索游戏、精细筛选评测，并自动导出为结构化文件",
+                "Search, filter, and export Steam reviews as structured data",
+            ),
             style='Subtitle.TLabel'
         ).pack(anchor=tk.W, pady=(2, 0))
+        language_area = ttk.Frame(header)
+        language_area.pack(side=tk.RIGHT, padx=(16, 0))
+        ttk.Label(
+            language_area,
+            text=self._t("界面语言", "Interface language"),
+            style='Muted.TLabel',
+        ).pack(anchor=tk.E)
+        self.ui_language_var = tk.StringVar(
+            value='English' if self.ui_language == 'en' else '简体中文'
+        )
+        language_combo = ttk.Combobox(
+            language_area,
+            textvariable=self.ui_language_var,
+            values=['简体中文', 'English'],
+            state='readonly',
+            width=13,
+        )
+        language_combo.pack(anchor=tk.E, pady=(3, 0))
+        language_combo.bind('<<ComboboxSelected>>', self._change_ui_language)
 
         notebook = ttk.Notebook(main)
         notebook.pack(fill=tk.X, pady=(0, 10))
@@ -139,110 +250,115 @@ class SteamReviewApp:
         advanced_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
         fields_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
         about_tab = ttk.Frame(notebook, padding=12, style='Surface.TFrame')
-        notebook.add(basic_tab, text=" 任务与输出 ")
-        notebook.add(filter_tab, text=" 筛选与语言 ")
-        notebook.add(advanced_tab, text=" 请求与代理 ")
-        notebook.add(fields_tab, text=" 导出字段 ")
-        notebook.add(about_tab, text=" 关于 ")
+        notebook.add(basic_tab, text=self._t(" 任务与输出 ", " Task & Output "))
+        notebook.add(filter_tab, text=self._t(" 筛选与语言 ", " Filters & Languages "))
+        notebook.add(advanced_tab, text=self._t(" 请求与代理 ", " Requests & Proxy "))
+        notebook.add(fields_tab, text=self._t(" 导出字段 ", " Export Fields "))
+        notebook.add(about_tab, text=self._t(" 关于 ", " About "))
 
-        basic = ttk.LabelFrame(basic_tab, text="抓取目标", padding=10)
+        basic = ttk.LabelFrame(basic_tab, text=self._t("抓取目标", "Scrape target"), padding=10)
         basic.pack(fill=tk.X, pady=(0, 10))
         basic.columnconfigure(1, weight=1)
 
-        ttk.Label(basic, text="App ID / 游戏名", style='Surface.TLabel').grid(
+        ttk.Label(basic, text=self._t("App ID / 游戏名", "App ID / Game"), style='Surface.TLabel').grid(
             row=0, column=0, sticky=tk.W, padx=(0, 8), pady=5)
         self.appid_entry = ttk.Entry(basic)
         self.appid_entry.grid(row=0, column=1, sticky=tk.EW, pady=5)
         self.appid_entry.bind('<FocusOut>', self._extract_appid)
         self.appid_entry.bind('<Return>', self._extract_appid)
-        ttk.Button(basic, text="搜索", command=self._search_game).grid(
+        ttk.Button(basic, text=self._t("搜索", "Search"), command=self._search_game).grid(
             row=0, column=2, padx=(8, 4), pady=5)
-        ttk.Button(basic, text="查询详情", command=self._lookup_game).grid(
+        ttk.Button(basic, text=self._t("查询详情", "Look up"), command=self._lookup_game).grid(
             row=0, column=3, pady=5)
         ttk.Label(basic, textvariable=self.game_name_var,
                   style='Surface.Success.Status.TLabel').grid(
             row=1, column=1, columnspan=3, sticky=tk.W, pady=(0, 4))
 
-        ttk.Label(basic, text="批量文件", style='Surface.TLabel').grid(
+        ttk.Label(basic, text=self._t("批量文件", "Batch file"), style='Surface.TLabel').grid(
             row=2, column=0, sticky=tk.W, padx=(0, 8), pady=5)
         self.batch_file_var = tk.StringVar(value="")
         ttk.Entry(basic, textvariable=self.batch_file_var).grid(
             row=2, column=1, sticky=tk.EW, pady=5)
-        ttk.Button(basic, text="选择文件", command=self._browse_batch_file).grid(
+        ttk.Button(basic, text=self._t("选择文件", "Choose file"), command=self._browse_batch_file).grid(
             row=2, column=2, padx=(8, 4), pady=5)
-        ttk.Button(basic, text="清空", command=self._clear_batch_file).grid(
+        ttk.Button(basic, text=self._t("清空", "Clear"), command=self._clear_batch_file).grid(
             row=2, column=3, pady=5)
-        ttk.Label(basic, text="文本文件中每行填写一个 App ID 或商店链接",
+        ttk.Label(basic, text=self._t(
+            "文本文件中每行填写一个 App ID 或商店链接",
+            "One App ID or store URL per line",
+        ),
                   style='Surface.Muted.TLabel').grid(
                       row=3, column=1, columnspan=3, sticky=tk.W)
 
-        options = ttk.LabelFrame(basic_tab, text="数量与输出", padding=10)
+        options = ttk.LabelFrame(basic_tab, text=self._t("数量与输出", "Quantity & output"), padding=10)
         options.pack(fill=tk.X)
         options.columnconfigure(5, weight=1)
-        ttk.Label(options, text="抓取数量", style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(options, text=self._t("抓取数量", "Review limit"), style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
         self.limit_entry = ttk.Entry(options, width=10)
         self.limit_entry.insert(0, "0")
         self.limit_entry.grid(row=0, column=1, padx=(8, 4), sticky=tk.W)
-        ttk.Label(options, text="0 表示全部", style='Surface.Muted.TLabel').grid(
+        ttk.Label(options, text=self._t("0 表示全部", "0 means all"), style='Surface.Muted.TLabel').grid(
             row=0, column=2, sticky=tk.W)
-        ttk.Label(options, text="抓取方向", style='Surface.TLabel').grid(
+        ttk.Label(options, text=self._t("抓取方向", "Direction"), style='Surface.TLabel').grid(
             row=0, column=3, padx=(22, 0), sticky=tk.W)
-        self.sort_dir_var = tk.StringVar(value='从最新开始')
-        ttk.Combobox(options, textvariable=self.sort_dir_var, values=list(SORT_DIRECTIONS.values()),
+        self.sort_dir_var = tk.StringVar(value=self._enum_display('sort_directions', 'desc'))
+        ttk.Combobox(options, textvariable=self.sort_dir_var, values=self._enum_values('sort_directions'),
                      state='readonly', width=14).grid(row=0, column=4, padx=(8, 0), sticky=tk.W)
 
         out_frame = ttk.Frame(options, style='Surface.TFrame')
         out_frame.grid(row=1, column=0, columnspan=6, sticky=tk.EW, pady=(12, 0))
         out_frame.columnconfigure(3, weight=1)
-        ttk.Label(out_frame, text="保存格式", style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
-        self.fmt_var = tk.StringVar(value='Excel (.xlsx)')
-        ttk.Combobox(out_frame, textvariable=self.fmt_var, values=list(OUTPUT_FORMATS.values()),
+        ttk.Label(out_frame, text=self._t("保存格式", "Format"), style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
+        self.fmt_var = tk.StringVar(value=self._enum_display('output_formats', 'xlsx'))
+        ttk.Combobox(out_frame, textvariable=self.fmt_var, values=self._enum_values('output_formats'),
                      state='readonly', width=18).grid(row=0, column=1, padx=(8, 22))
-        ttk.Label(out_frame, text="保存位置", style='Surface.TLabel').grid(row=0, column=2, sticky=tk.W)
+        ttk.Label(out_frame, text=self._t("保存位置", "Save to"), style='Surface.TLabel').grid(row=0, column=2, sticky=tk.W)
         self.save_dir_var = tk.StringVar(value=REVIEWS_DIR)
         ttk.Entry(out_frame, textvariable=self.save_dir_var).grid(
             row=0, column=3, padx=8, sticky=tk.EW)
-        ttk.Button(out_frame, text="浏览", command=self._browse_dir).grid(row=0, column=4)
+        ttk.Button(out_frame, text=self._t("浏览", "Browse"), command=self._browse_dir).grid(row=0, column=4)
         self.incremental_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(out_frame, text="增量更新（只抓取新评测）",
+        ttk.Checkbutton(out_frame, text=self._t(
+            "增量更新（只抓取新评测）", "Incremental update (new reviews only)"),
                         variable=self.incremental_var).grid(row=1, column=0, columnspan=2,
                                                            sticky=tk.W, pady=(10, 0))
         self.resume_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(out_frame, text="断点续抓（补全中断任务）",
+        ttk.Checkbutton(out_frame, text=self._t(
+            "断点续抓（补全中断任务）", "Resume interrupted scrape"),
                         variable=self.resume_var).grid(row=1, column=2, columnspan=3,
                                                       sticky=tk.W, pady=(10, 0))
 
-        filters = ttk.LabelFrame(filter_tab, text="评测筛选", padding=10)
+        filters = ttk.LabelFrame(filter_tab, text=self._t("评测筛选", "Review filters"), padding=10)
         filters.pack(fill=tk.X, pady=(0, 10))
-        ttk.Label(filters, text="排序依据", style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
-        self.filter_type_var = tk.StringVar(value='按发布时间')
-        ttk.Combobox(filters, textvariable=self.filter_type_var, values=list(FILTER_TYPES.values()),
+        ttk.Label(filters, text=self._t("排序依据", "Filter"), style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
+        self.filter_type_var = tk.StringVar(value=self._enum_display('filter_types', 'recent'))
+        ttk.Combobox(filters, textvariable=self.filter_type_var, values=self._enum_values('filter_types'),
                      state='readonly', width=14).grid(row=0, column=1, padx=(8, 22))
-        ttk.Label(filters, text="评价类型", style='Surface.TLabel').grid(row=0, column=2, sticky=tk.W)
-        self.review_type_var = tk.StringVar(value='全部')
-        ttk.Combobox(filters, textvariable=self.review_type_var, values=list(REVIEW_TYPES.values()),
+        ttk.Label(filters, text=self._t("评价类型", "Review type"), style='Surface.TLabel').grid(row=0, column=2, sticky=tk.W)
+        self.review_type_var = tk.StringVar(value=self._enum_display('review_types', 'all'))
+        ttk.Combobox(filters, textvariable=self.review_type_var, values=self._enum_values('review_types'),
                      state='readonly', width=12).grid(row=0, column=3, padx=(8, 22))
-        ttk.Label(filters, text="购买类型", style='Surface.TLabel').grid(row=0, column=4, sticky=tk.W)
-        self.purchase_type_var = tk.StringVar(value='全部')
-        ttk.Combobox(filters, textvariable=self.purchase_type_var, values=list(PURCHASE_TYPES.values()),
+        ttk.Label(filters, text=self._t("购买类型", "Purchase type"), style='Surface.TLabel').grid(row=0, column=4, sticky=tk.W)
+        self.purchase_type_var = tk.StringVar(value=self._enum_display('purchase_types', 'all'))
+        ttk.Combobox(filters, textvariable=self.purchase_type_var, values=self._enum_values('purchase_types'),
                      state='readonly', width=18).grid(row=0, column=5, padx=(8, 0))
-        ttk.Label(filters, text="时间范围", style='Surface.TLabel').grid(
+        ttk.Label(filters, text=self._t("时间范围", "Time range"), style='Surface.TLabel').grid(
             row=1, column=0, sticky=tk.W, pady=(10, 0))
-        self.day_range_var = tk.StringVar(value='全部')
+        self.day_range_var = tk.StringVar(value=self._day_range_labels()[None])
         ttk.Combobox(filters, textvariable=self.day_range_var,
-                     values=['全部', '最近7天', '最近30天', '最近90天', '最近180天', '最近365天'],
+                     values=list(self._day_range_labels().values()),
                      state='readonly', width=14).grid(row=1, column=1, padx=(8, 22), pady=(10, 0))
 
-        lang_frame = ttk.LabelFrame(filter_tab, text="语言（可多选）", padding=10)
+        lang_frame = ttk.LabelFrame(filter_tab, text=self._t("语言（可多选）", "Languages (multi-select)"), padding=10)
         lang_frame.pack(fill=tk.X)
         lang_btn_row = ttk.Frame(lang_frame, style='Surface.TFrame')
         lang_btn_row.pack(fill=tk.X, pady=(0, 8))
         self.all_lang_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(lang_btn_row, text="所有语言", variable=self.all_lang_var,
+        ttk.Checkbutton(lang_btn_row, text=self._t("所有语言", "All languages"), variable=self.all_lang_var,
                         command=self._on_all_lang_toggle).pack(side=tk.LEFT)
-        ttk.Button(lang_btn_row, text="全选", command=self._lang_select_all).pack(side=tk.LEFT, padx=(12, 4))
-        ttk.Button(lang_btn_row, text="全不选", command=self._lang_deselect_all).pack(side=tk.LEFT, padx=4)
-        ttk.Button(lang_btn_row, text="常用语言", command=self._lang_select_common).pack(side=tk.LEFT, padx=4)
+        ttk.Button(lang_btn_row, text=self._t("全选", "Select all"), command=self._lang_select_all).pack(side=tk.LEFT, padx=(12, 4))
+        ttk.Button(lang_btn_row, text=self._t("全不选", "Select none"), command=self._lang_deselect_all).pack(side=tk.LEFT, padx=4)
+        ttk.Button(lang_btn_row, text=self._t("常用语言", "Common"), command=self._lang_select_common).pack(side=tk.LEFT, padx=4)
 
         lang_scroll_canvas = tk.Canvas(
             lang_frame, height=130, highlightthickness=0, bg=self.colors['surface'])
@@ -255,60 +371,61 @@ class SteamReviewApp:
             lang_window, width=e.width))
         self.lang_vars = {}
         self.lang_checkbuttons = {}
-        for index, (key, name) in enumerate((item for item in LANGUAGES.items() if item[0] != 'all')):
+        language_labels = enum_labels('languages', self.ui_language)
+        for index, key in enumerate(item for item in LANGUAGES if item != 'all'):
             var = tk.BooleanVar(value=False)
             self.lang_vars[key] = var
-            cb = ttk.Checkbutton(lang_inner, text=name, variable=var)
+            cb = ttk.Checkbutton(lang_inner, text=language_labels[key], variable=var)
             cb.grid(row=index // 6, column=index % 6, sticky=tk.W, padx=(2, 14), pady=3)
             self.lang_checkbuttons[key] = cb
         for column in range(6):
             lang_inner.columnconfigure(column, weight=1)
 
-        req_frame = ttk.LabelFrame(advanced_tab, text="请求节奏", padding=10)
+        req_frame = ttk.LabelFrame(advanced_tab, text=self._t("请求节奏", "Request pacing"), padding=10)
         req_frame.pack(fill=tk.X, pady=(0, 10))
-        ttk.Label(req_frame, text="每次请求", style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(req_frame, text=self._t("每次请求", "Per request"), style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
         self.per_page_var = tk.StringVar(value='100')
         ttk.Spinbox(req_frame, from_=1, to=MAX_REVIEWS_PER_REQUEST, textvariable=self.per_page_var,
                     width=7).grid(row=0, column=1, padx=(8, 4))
-        ttk.Label(req_frame, text="条（Steam 上限 100）",
+        ttk.Label(req_frame, text=self._t("条（Steam 上限 100）", "reviews (Steam limit: 100)"),
                   style='Surface.Muted.TLabel').grid(row=0, column=2)
-        ttk.Label(req_frame, text="请求间隔", style='Surface.TLabel').grid(
+        ttk.Label(req_frame, text=self._t("请求间隔", "Interval"), style='Surface.TLabel').grid(
             row=0, column=3, padx=(24, 0))
         self.interval_var = tk.StringVar(value='5')
         ttk.Spinbox(req_frame, from_=0.1, to=300, increment=0.5, textvariable=self.interval_var,
                     width=7).grid(row=0, column=4, padx=(8, 4))
-        ttk.Label(req_frame, text="秒", style='Surface.TLabel').grid(row=0, column=5)
-        ttk.Label(req_frame, text="随机浮动", style='Surface.TLabel').grid(
+        ttk.Label(req_frame, text=self._t("秒", "sec"), style='Surface.TLabel').grid(row=0, column=5)
+        ttk.Label(req_frame, text=self._t("随机浮动", "Jitter"), style='Surface.TLabel').grid(
             row=0, column=6, padx=(24, 0))
         self.jitter_var = tk.StringVar(value='3')
         ttk.Spinbox(req_frame, from_=0, to=60, increment=0.5, textvariable=self.jitter_var,
                     width=7).grid(row=0, column=7, padx=(8, 4))
-        ttk.Label(req_frame, text="秒", style='Surface.TLabel').grid(row=0, column=8)
-        ttk.Label(req_frame, text="重试次数", style='Surface.TLabel').grid(
+        ttk.Label(req_frame, text=self._t("秒", "sec"), style='Surface.TLabel').grid(row=0, column=8)
+        ttk.Label(req_frame, text=self._t("重试次数", "Retries"), style='Surface.TLabel').grid(
             row=1, column=0, sticky=tk.W, pady=(12, 0))
         self.retry_count_var = tk.StringVar(value='3')
         ttk.Spinbox(req_frame, from_=0, to=50, textvariable=self.retry_count_var,
                     width=7).grid(row=1, column=1, padx=(8, 4), pady=(12, 0))
-        ttk.Label(req_frame, text="次", style='Surface.TLabel').grid(row=1, column=2, pady=(12, 0))
-        ttk.Label(req_frame, text="重试间隔", style='Surface.TLabel').grid(
+        ttk.Label(req_frame, text=self._t("次", "times"), style='Surface.TLabel').grid(row=1, column=2, pady=(12, 0))
+        ttk.Label(req_frame, text=self._t("重试间隔", "Retry delay"), style='Surface.TLabel').grid(
             row=1, column=3, padx=(24, 0), pady=(12, 0))
         self.retry_interval_var = tk.StringVar(value='60')
         ttk.Spinbox(req_frame, from_=1, to=3600, increment=10,
                     textvariable=self.retry_interval_var, width=7).grid(
                         row=1, column=4, padx=(8, 4), pady=(12, 0))
-        ttk.Label(req_frame, text="秒", style='Surface.TLabel').grid(row=1, column=5, pady=(12, 0))
+        ttk.Label(req_frame, text=self._t("秒", "sec"), style='Surface.TLabel').grid(row=1, column=5, pady=(12, 0))
 
-        proxy_frame = ttk.LabelFrame(advanced_tab, text="代理（可选）", padding=10)
+        proxy_frame = ttk.LabelFrame(advanced_tab, text=self._t("代理（可选）", "Proxy (optional)"), padding=10)
         proxy_frame.pack(fill=tk.X)
         proxy_frame.columnconfigure(1, weight=1)
-        ttk.Label(proxy_frame, text="代理地址", style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
+        ttk.Label(proxy_frame, text=self._t("代理地址", "Proxy URL"), style='Surface.TLabel').grid(row=0, column=0, sticky=tk.W)
         self.proxy_entry = ttk.Entry(proxy_frame)
         self.proxy_entry.grid(row=0, column=1, padx=8, sticky=tk.EW)
-        ttk.Button(proxy_frame, text="检测系统代理", command=self._detect_proxy).grid(row=0, column=2)
+        ttk.Button(proxy_frame, text=self._t("检测系统代理", "Detect system proxy"), command=self._detect_proxy).grid(row=0, column=2)
         self.proxy_status = ttk.Label(proxy_frame, text="", style='Surface.Muted.TLabel')
         self.proxy_status.grid(row=1, column=1, columnspan=2, sticky=tk.W, pady=(6, 0))
 
-        fields_frame = ttk.LabelFrame(fields_tab, text="选择需要保存的列", padding=10)
+        fields_frame = ttk.LabelFrame(fields_tab, text=self._t("选择需要保存的列", "Choose columns to save"), padding=10)
         fields_frame.pack(fill=tk.X)
         self.field_vars = {}
         all_fields = [
@@ -316,26 +433,30 @@ class SteamReviewApp:
             '发布日期', '最后更新', '好评/差评', '点赞数',
             '欢乐数', '评测内容', '评论语言', '是否免费获取'
         ]
+        displayed_fields = field_labels(self.ui_language)
         for i, field in enumerate(all_fields):
             var = tk.BooleanVar(value=True)
             self.field_vars[field] = var
-            ttk.Checkbutton(fields_frame, text=field, variable=var).grid(
+            ttk.Checkbutton(fields_frame, text=displayed_fields[field], variable=var).grid(
                 row=i // 4, column=i % 4, sticky=tk.W, padx=(2, 28), pady=6)
         for column in range(4):
             fields_frame.columnconfigure(column, weight=1)
-        ttk.Label(fields_tab, text="作者 ID 和发布日期会在内部用于去重，即使未导出也不会影响结果。",
+        ttk.Label(fields_tab, text=self._t(
+            "作者 ID 和发布日期会在内部用于去重，即使未导出也不会影响结果。",
+            "Author ID and posted date are retained internally for deduplication.",
+        ),
                   style='Surface.Muted.TLabel').pack(anchor=tk.W, pady=(8, 0))
 
-        about_frame = ttk.LabelFrame(about_tab, text="项目信息", padding=12)
+        about_frame = ttk.LabelFrame(about_tab, text=self._t("项目信息", "Project information"), padding=12)
         about_frame.pack(fill=tk.X)
         about_rows = [
-            ("名称", "steam-review-scraper"),
-            ("版本", f"v{APP_VERSION}"),
-            ("开发者", "jiantoucn"),
-            ("使用模型", "5.6 Sol、DeepSeek V4、MiMo V2.5 Pro"),
-            ("开发软件", "TRAE、Claude Code、Codex"),
-            ("许可证", "MIT License"),
-            ("项目地址", "github.com/jiantoucn/steam-review-scraper"),
+            (self._t("名称", "Name"), "steam-review-scraper"),
+            (self._t("版本", "Version"), f"v{APP_VERSION}"),
+            (self._t("开发者", "Developer"), "jiantoucn"),
+            (self._t("使用模型", "Models"), "5.6 Sol, DeepSeek V4, MiMo V2.5 Pro"),
+            (self._t("开发软件", "Tools"), "TRAE, Claude Code, Codex"),
+            (self._t("许可证", "License"), "MIT License"),
+            (self._t("项目地址", "Project"), "github.com/jiantoucn/steam-review-scraper"),
         ]
         for row, (label, value) in enumerate(about_rows):
             ttk.Label(about_frame, text=label, style='Surface.Muted.TLabel').grid(
@@ -344,11 +465,14 @@ class SteamReviewApp:
                 row=row, column=1, sticky=tk.W, pady=4)
         about_frame.columnconfigure(1, weight=1)
 
-        update_frame = ttk.LabelFrame(about_tab, text="版本更新", padding=12)
+        update_frame = ttk.LabelFrame(about_tab, text=self._t("版本更新", "Updates"), padding=12)
         update_frame.pack(fill=tk.X, pady=(10, 0))
         self.update_status = ttk.Label(
             update_frame,
-            text="可检查 GitHub Releases 中的最新版本",
+            text=self._t(
+                "可检查 GitHub Releases 中的最新版本",
+                "Check GitHub Releases for the latest version",
+            ),
             style='Surface.Muted.TLabel',
         )
         self.update_status.pack(anchor=tk.W, pady=(0, 10))
@@ -356,13 +480,13 @@ class SteamReviewApp:
         update_buttons.pack(fill=tk.X)
         self.check_update_btn = ttk.Button(
             update_buttons,
-            text="检查更新",
+            text=self._t("检查更新", "Check for updates"),
             command=self._check_for_updates,
         )
         self.check_update_btn.pack(side=tk.LEFT)
         self.download_update_btn = ttk.Button(
             update_buttons,
-            text="前往下载",
+            text=self._t("前往下载", "Open download page"),
             command=self._open_update_download,
             style='Accent.TButton',
         )
@@ -370,13 +494,13 @@ class SteamReviewApp:
 
         btn_frame = ttk.Frame(main)
         btn_frame.pack(fill=tk.X, pady=(0, 8))
-        self.start_btn = ttk.Button(btn_frame, text="▶  开始抓取", command=self._start_scrape,
+        self.start_btn = ttk.Button(btn_frame, text=self._t("▶  开始抓取", "▶  Start scraping"), command=self._start_scrape,
                                     style='Accent.TButton')
         self.start_btn.pack(side=tk.LEFT, padx=(0, 8))
-        self.stop_btn = ttk.Button(btn_frame, text="■  停止", command=self._stop_scrape,
+        self.stop_btn = ttk.Button(btn_frame, text=self._t("■  停止", "■  Stop"), command=self._stop_scrape,
                                    state=tk.DISABLED, style='Danger.TButton')
         self.stop_btn.pack(side=tk.LEFT, padx=(0, 8))
-        self.preview_btn = ttk.Button(btn_frame, text="预览数据", command=self._preview_data, state=tk.DISABLED)
+        self.preview_btn = ttk.Button(btn_frame, text=self._t("预览数据", "Preview data"), command=self._preview_data, state=tk.DISABLED)
         self.preview_btn.pack(side=tk.LEFT)
 
         prog_frame = ttk.Frame(main)
@@ -384,10 +508,10 @@ class SteamReviewApp:
         self.progress_var = tk.DoubleVar(value=0)
         self.progress_bar = ttk.Progressbar(prog_frame, variable=self.progress_var, maximum=100)
         self.progress_bar.pack(fill=tk.X, pady=(0, 5))
-        self.progress_label = ttk.Label(prog_frame, text="就绪", style='Status.TLabel')
+        self.progress_label = ttk.Label(prog_frame, text=self._t("就绪", "Ready"), style='Status.TLabel')
         self.progress_label.pack(anchor=tk.W)
 
-        log_frame = ttk.LabelFrame(main, text="运行日志", padding=6)
+        log_frame = ttk.LabelFrame(main, text=self._t("运行日志", "Activity log"), padding=6)
         log_frame.pack(fill=tk.BOTH, expand=True)
         self.log_text = tk.Text(
             log_frame, height=8, wrap=tk.WORD, state=tk.DISABLED,
@@ -403,7 +527,7 @@ class SteamReviewApp:
         self.check_update_btn.configure(state=tk.DISABLED)
         self.download_update_btn.pack_forget()
         self.update_status.configure(
-            text="正在检查最新版本…",
+            text=self._t("正在检查最新版本…", "Checking for updates…"),
             style='Surface.Muted.TLabel',
         )
         proxy = self.proxy_entry.get().strip() or None
@@ -417,13 +541,19 @@ class SteamReviewApp:
         try:
             release = get_latest_github_release(proxy=proxy)
         except requests.exceptions.Timeout:
-            error = "检查超时，请确认网络或代理设置后重试"
+            error = self._t(
+                "检查超时，请确认网络或代理设置后重试",
+                "The update check timed out. Check your network or proxy and try again.",
+            )
             self.root.after(0, lambda: self._finish_update_check(error=error))
         except requests.exceptions.RequestException as exc:
-            error = f"检查失败：{exc}"
+            error = self._t(f"检查失败：{exc}", f"Update check failed: {exc}")
             self.root.after(0, lambda: self._finish_update_check(error=error))
         except (TypeError, ValueError, KeyError):
-            error = "GitHub 返回了无法识别的版本信息"
+            error = self._t(
+                "GitHub 返回了无法识别的版本信息",
+                "GitHub returned unrecognized release information.",
+            )
             self.root.after(0, lambda: self._finish_update_check(error=error))
         else:
             self.root.after(
@@ -445,20 +575,28 @@ class SteamReviewApp:
         if comparison > 0:
             self.latest_release_url = release['html_url']
             self.update_status.configure(
-                text=f"发现新版本 {latest_tag}，当前版本为 v{APP_VERSION}",
+                text=self._t(
+                    f"发现新版本 {latest_tag}，当前版本为 v{APP_VERSION}",
+                    f"New version {latest_tag} available; current version: v{APP_VERSION}",
+                ),
                 style='Surface.Success.Status.TLabel',
             )
             self.download_update_btn.pack(side=tk.LEFT, padx=(8, 0))
         elif comparison == 0:
             self.update_status.configure(
-                text=f"当前已是最新版本 v{APP_VERSION}",
+                text=self._t(
+                    f"当前已是最新版本 v{APP_VERSION}",
+                    f"You are using the latest version: v{APP_VERSION}",
+                ),
                 style='Surface.Success.Status.TLabel',
             )
         else:
             self.update_status.configure(
                 text=(
-                    f"当前版本 v{APP_VERSION} 高于最新公开版本 {latest_tag}，"
-                    "无需更新"
+                    self._t(
+                        f"当前版本 v{APP_VERSION} 高于最新公开版本 {latest_tag}，无需更新",
+                        f"Current version v{APP_VERSION} is newer than public release {latest_tag}.",
+                    )
                 ),
                 style='Surface.Muted.TLabel',
             )
@@ -467,7 +605,10 @@ class SteamReviewApp:
         webbrowser.open(self.latest_release_url)
 
     def _browse_batch_file(self):
-        f = filedialog.askopenfilename(filetypes=[("文本文件", "*.txt"), ("所有文件", "*.*")])
+        f = filedialog.askopenfilename(filetypes=[
+            (self._t("文本文件", "Text files"), "*.txt"),
+            (self._t("所有文件", "All files"), "*.*"),
+        ])
         if f:
             self.batch_file_var.set(f)
 
@@ -512,38 +653,27 @@ class SteamReviewApp:
             var.set(k in common)
 
     def _get_filter_type_key(self):
-        val = self.filter_type_var.get()
-        for k, v in FILTER_TYPES.items():
-            if v == val: return k
-        return 'recent'
+        return self._enum_key('filter_types', self.filter_type_var.get(), 'recent')
 
     def _get_sort_direction_key(self):
-        val = self.sort_dir_var.get()
-        for k, v in SORT_DIRECTIONS.items():
-            if v == val: return k
-        return 'desc'
+        return self._enum_key('sort_directions', self.sort_dir_var.get(), 'desc')
 
     def _get_day_range(self):
         val = self.day_range_var.get()
-        return {'全部': None, '最近7天': 7, '最近30天': 30, '最近90天': 90, '最近180天': 180, '最近365天': 365}.get(val)
+        for locale in SUPPORTED_LOCALES:
+            for days, label in self._day_range_labels(locale).items():
+                if val == label:
+                    return days
+        return None
 
     def _get_review_type_key(self):
-        val = self.review_type_var.get()
-        for k, v in REVIEW_TYPES.items():
-            if v == val: return k
-        return 'all'
+        return self._enum_key('review_types', self.review_type_var.get(), 'all')
 
     def _get_purchase_type_key(self):
-        val = self.purchase_type_var.get()
-        for k, v in PURCHASE_TYPES.items():
-            if v == val: return k
-        return 'all'
+        return self._enum_key('purchase_types', self.purchase_type_var.get(), 'all')
 
     def _get_fmt_key(self):
-        val = self.fmt_var.get()
-        for k, v in OUTPUT_FORMATS.items():
-            if v == val: return k
-        return 'xlsx'
+        return self._enum_key('output_formats', self.fmt_var.get(), 'xlsx')
 
     def _browse_dir(self):
         d = filedialog.askdirectory(initialdir=self.save_dir_var.get())
@@ -565,7 +695,10 @@ class SteamReviewApp:
     def _update_progress(self, val):
         self.progress_var.set(min(val, 100))
         self.progress_label.configure(
-            text=f"正在抓取 · {min(val, 100):.1f}%",
+            text=self._t(
+                f"正在抓取 · {min(val, 100):.1f}%",
+                f"Scraping · {min(val, 100):.1f}%",
+            ),
             style='Status.TLabel'
         )
 
@@ -577,23 +710,29 @@ class SteamReviewApp:
             self._lookup_game()
             return
         proxy = self.proxy_entry.get().strip() or None
-        self.game_name_var.set("搜索中...")
+        self.game_name_var.set(self._t("搜索中...", "Searching..."))
         threading.Thread(target=self._search_game_thread, args=(query, proxy), daemon=True).start()
 
     def _search_game_thread(self, query, proxy):
         results = search_games(query, proxy)
         if not results:
-            self.root.after(0, lambda: self.game_name_var.set("✗ 未找到"))
+            self.root.after(
+                0,
+                lambda: self.game_name_var.set(self._t("✗ 未找到", "✗ Not found")),
+            )
             return
         self.root.after(0, lambda: self._show_search_results(results))
 
     def _show_search_results(self, results):
         win = tk.Toplevel(self.root)
-        win.title("选择游戏")
+        win.title(self._t("选择游戏", "Choose a game"))
         win.geometry("400x300")
         win.resizable(False, False)
 
-        ttk.Label(win, text="双击选择游戏:").pack(pady=5)
+        ttk.Label(
+            win,
+            text=self._t("双击选择游戏:", "Double-click a game:"),
+        ).pack(pady=5)
 
         listbox = tk.Listbox(win, width=50, height=15)
         listbox.pack(padx=10, pady=5, fill=tk.BOTH, expand=True)
@@ -619,8 +758,8 @@ class SteamReviewApp:
 
         btn_frame = ttk.Frame(win)
         btn_frame.pack(pady=5)
-        ttk.Button(btn_frame, text="确定", command=on_select).pack(side=tk.LEFT, padx=5)
-        ttk.Button(btn_frame, text="取消", command=win.destroy).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text=self._t("确定", "OK"), command=on_select).pack(side=tk.LEFT, padx=5)
+        ttk.Button(btn_frame, text=self._t("取消", "Cancel"), command=win.destroy).pack(side=tk.LEFT, padx=5)
 
         self.game_name_var.set("")
 
@@ -630,10 +769,11 @@ class SteamReviewApp:
             return
         app_id = extract_app_id(app_id)
         proxy = self.proxy_entry.get().strip() or None
-        self.game_name_var.set("查询中...")
+        self.game_name_var.set(self._t("查询中...", "Looking up..."))
 
         try:
-            per_page = validate_per_page(self.per_page_var.get())
+            per_page = validate_per_page(
+                self.per_page_var.get(), locale=self.ui_language)
         except ValueError:
             per_page = 100
         try:
@@ -648,14 +788,23 @@ class SteamReviewApp:
     def _lookup_game_thread(self, app_id, proxy, per_page, interval, selected_langs):
         name = get_game_name(app_id, proxy)
         if not name:
-            self.root.after(0, lambda: self.game_name_var.set("✗ 未找到"))
+            self.root.after(
+                0,
+                lambda: self.game_name_var.set(self._t("✗ 未找到", "✗ Not found")),
+            )
             return
 
         if selected_langs == ['all']:
             count = get_review_count(app_id, proxy=proxy)
-            est = estimate_time(count, per_page, interval, 0, 1)
+            est = estimate_time(
+                count, per_page, interval, 0, 1,
+                locale=self.ui_language,
+            )
             if count > 0:
-                display = f"✓ {name}  |  {count:,} 条  |  {est}"
+                display = self._t(
+                    f"✓ {name}  |  {count:,} 条  |  {est}",
+                    f"✓ {name}  |  {count:,} reviews  |  {est}",
+                )
             else:
                 display = f"✓ {name}"
         else:
@@ -669,16 +818,28 @@ class SteamReviewApp:
 
             total_seconds = total_pages * interval
             if total_seconds < 60:
-                est = f"约 {int(total_seconds)} 秒"
+                est = self._t(
+                    f"约 {int(total_seconds)} 秒",
+                    f"About {int(total_seconds)} seconds",
+                )
             elif total_seconds < 3600:
-                est = f"约 {int(total_seconds // 60)} 分钟"
+                est = self._t(
+                    f"约 {int(total_seconds // 60)} 分钟",
+                    f"About {int(total_seconds // 60)} minutes",
+                )
             else:
                 h = int(total_seconds // 3600)
                 m = int((total_seconds % 3600) // 60)
-                est = f"约 {h} 小时 {m} 分钟"
+                est = self._t(
+                    f"约 {h} 小时 {m} 分钟",
+                    f"About {h} hours {m} minutes",
+                )
 
             if total > 0:
-                display = f"✓ {name}  |  {total:,} 条 ({lang_count}种语言)  |  {est}"
+                display = self._t(
+                    f"✓ {name}  |  {total:,} 条 ({lang_count}种语言)  |  {est}",
+                    f"✓ {name}  |  {total:,} reviews ({lang_count} languages)  |  {est}",
+                )
             else:
                 display = f"✓ {name}"
 
@@ -697,26 +858,37 @@ class SteamReviewApp:
         if proxy:
             self.proxy_entry.insert(0, proxy)
             self.proxy_status.configure(
-                text="✓ 已检测到系统代理", style='Surface.Success.Status.TLabel')
+                text=self._t("✓ 已检测到系统代理", "✓ System proxy detected"),
+                style='Surface.Success.Status.TLabel')
         else:
             self.proxy_status.configure(
-                text="✗ 未检测到系统代理", style='Surface.Error.Status.TLabel')
+                text=self._t("✗ 未检测到系统代理", "✗ No system proxy detected"),
+                style='Surface.Error.Status.TLabel')
 
     def _validate_inputs(self):
         batch_file = self.batch_file_var.get().strip()
         if batch_file:
             if not os.path.exists(batch_file):
-                messagebox.showwarning("提示", "批量文件不存在")
+                messagebox.showwarning(
+                    self._t("提示", "Notice"),
+                    self._t("批量文件不存在", "The batch file does not exist."),
+                )
                 return None
             return 'batch', None
 
         app_id = self.appid_entry.get().strip()
         if not app_id:
-            messagebox.showwarning("提示", "请输入 App ID 或选择批量文件")
+            messagebox.showwarning(
+                self._t("提示", "Notice"),
+                self._t("请输入 App ID 或选择批量文件", "Enter an App ID or choose a batch file."),
+            )
             return None
         app_id = extract_app_id(app_id)
         if not app_id.isdigit():
-            messagebox.showwarning("提示", "App ID 必须为数字")
+            messagebox.showwarning(
+                self._t("提示", "Notice"),
+                self._t("App ID 必须为数字", "The App ID must contain digits only."),
+            )
             return None
 
         limit_str = self.limit_entry.get().strip()
@@ -725,19 +897,29 @@ class SteamReviewApp:
             if limit == 0:
                 limit = None
             elif limit < 0:
-                messagebox.showwarning("提示", "抓取数量必须 >= 0")
+                messagebox.showwarning(
+                    self._t("提示", "Notice"),
+                    self._t("抓取数量必须 >= 0", "The review limit must be 0 or greater."),
+                )
                 return None
         except ValueError:
-            messagebox.showwarning("提示", "抓取数量必须为数字")
+            messagebox.showwarning(
+                self._t("提示", "Notice"),
+                self._t("抓取数量必须为数字", "The review limit must be a number."),
+            )
             return None
 
         return 'single', app_id, limit
 
     def _get_scraper_params(self):
         try:
-            per_page = validate_per_page(self.per_page_var.get())
+            per_page = validate_per_page(
+                self.per_page_var.get(), locale=self.ui_language)
         except ValueError as exc:
-            messagebox.showwarning("请求数量无效", str(exc))
+            messagebox.showwarning(
+                self._t("请求数量无效", "Invalid request size"),
+                str(exc),
+            )
             return None
         try:
             interval = max(0.1, float(self.interval_var.get()))
@@ -769,7 +951,10 @@ class SteamReviewApp:
 
         selected_langs = self._get_selected_langs()
         if not selected_langs:
-            messagebox.showwarning("提示", "请至少选择一种语言")
+            messagebox.showwarning(
+                self._t("提示", "Notice"),
+                self._t("请至少选择一种语言", "Select at least one review language."),
+            )
             return
 
         params = self._get_scraper_params()
@@ -785,7 +970,7 @@ class SteamReviewApp:
         self.stop_btn.configure(state=tk.NORMAL)
         self.preview_btn.configure(state=tk.DISABLED)
         self.progress_var.set(0)
-        self.progress_label.configure(text="抓取中...")
+        self.progress_label.configure(text=self._t("抓取中...", "Scraping..."))
         self._log(f"{'='*50}")
 
         proxy = self.proxy_entry.get().strip() or None
@@ -816,7 +1001,10 @@ class SteamReviewApp:
             self._scrape_game(app_id, limit, selected_langs, rt, pt, ft, sd, dr, proxy, fmt, save_dir, params, selected_fields)
             self.root.after(0, lambda: self._on_scrape_done(self.df is not None and len(self.df) or 0))
         except Exception as e:
-            self._log(f"[错误] 抓取异常: {type(e).__name__}: {e}")
+            self._log(self._t(
+                f"[错误] 抓取异常: {type(e).__name__}: {e}",
+                f"[Error] Scrape failed: {type(e).__name__}: {e}",
+            ))
             self.root.after(0, self._on_scrape_done_error)
 
     def _batch_scrape_thread(self, batch_file, selected_langs, rt, pt, ft, sd, dr, proxy, fmt, save_dir, params, selected_fields):
@@ -830,37 +1018,64 @@ class SteamReviewApp:
                 if aid and aid.isdigit():
                     app_ids.append(aid)
                 else:
-                    self._log(f"[跳过] 无法识别: {line}")
+                    self._log(self._t(
+                        f"[跳过] 无法识别: {line}",
+                        f"[Skipped] Unrecognized entry: {line}",
+                    ))
 
             if not app_ids:
-                self._log("[错误] 批量文件中没有有效的 App ID")
+                self._log(self._t(
+                    "[错误] 批量文件中没有有效的 App ID",
+                    "[Error] The batch file contains no valid App IDs.",
+                ))
                 self.root.after(0, self._on_scrape_done_error)
                 return
 
-            self._log(f"[批量] 共 {len(app_ids)} 个游戏待抓取")
+            self._log(self._t(
+                f"[批量] 共 {len(app_ids)} 个游戏待抓取",
+                f"[Batch] {len(app_ids)} games queued.",
+            ))
             total_ok = 0
 
             for idx, app_id in enumerate(app_ids):
                 if self.stop_event.is_set():
-                    self._log("[停止] 用户已取消批量抓取。")
+                    self._log(self._t(
+                        "[停止] 用户已取消批量抓取。",
+                        "[Stopped] Batch scrape cancelled by the user.",
+                    ))
                     break
 
-                self._log(f"\n[批量 {idx+1}/{len(app_ids)}] 开始抓取: {app_id}")
+                self._log(self._t(
+                    f"\n[批量 {idx+1}/{len(app_ids)}] 开始抓取: {app_id}",
+                    f"\n[Batch {idx+1}/{len(app_ids)}] Starting: {app_id}",
+                ))
                 try:
                     self._scrape_game(app_id, None, selected_langs, rt, pt, ft, sd, dr, proxy, fmt, save_dir, params, selected_fields)
                     count = len(self.df) if self.df is not None else 0
                     total_ok += count
-                    self._log(f"[批量 {idx+1}/{len(app_ids)}] {app_id} 完成，共 {count} 条")
+                    self._log(self._t(
+                        f"[批量 {idx+1}/{len(app_ids)}] {app_id} 完成，共 {count} 条",
+                        f"[Batch {idx+1}/{len(app_ids)}] {app_id} complete: {count} reviews",
+                    ))
                 except Exception as e:
-                    self._log(f"[批量 {idx+1}/{len(app_ids)}] {app_id} 失败: {type(e).__name__}: {e}")
+                    self._log(self._t(
+                        f"[批量 {idx+1}/{len(app_ids)}] {app_id} 失败: {type(e).__name__}: {e}",
+                        f"[Batch {idx+1}/{len(app_ids)}] {app_id} failed: {type(e).__name__}: {e}",
+                    ))
 
                 if idx < len(app_ids) - 1:
-                    self._log(f"[批量] 等待 5 秒后抓取下一个...")
+                    self._log(self._t(
+                        "[批量] 等待 5 秒后抓取下一个...",
+                        "[Batch] Waiting 5 seconds before the next game...",
+                    ))
                     time.sleep(5)
 
             self.root.after(0, lambda: self._on_scrape_done(total_ok))
         except Exception as e:
-            self._log(f"[错误] 批量抓取异常: {type(e).__name__}: {e}")
+            self._log(self._t(
+                f"[错误] 批量抓取异常: {type(e).__name__}: {e}",
+                f"[Error] Batch scrape failed: {type(e).__name__}: {e}",
+            ))
             self.root.after(0, self._on_scrape_done_error)
 
     def _scrape_game(self, app_id, limit, selected_langs, rt, pt, ft, sd, dr, proxy, fmt, save_dir, params, selected_fields):
@@ -873,7 +1088,10 @@ class SteamReviewApp:
         resume_mode = False
         if self.incremental_enabled or self.resume_enabled:
             resume_mode = self.resume_enabled
-            mode_label = "续抓" if resume_mode else "增量"
+            mode_label = self._t(
+                "续抓" if resume_mode else "增量",
+                "Resume" if resume_mode else "Incremental",
+            )
             file_name = f"{OUTPUT_PREFIX}-{app_id}.{fmt}"
             output_path = os.path.join(save_dir, file_name)
 
@@ -882,7 +1100,10 @@ class SteamReviewApp:
                 stop_before_ts = get_latest_scrape_date(output_path)
                 if stop_before_ts is not None:
                     cutoff_str = datetime.fromtimestamp(stop_before_ts).strftime('%Y-%m-%d %H:%M:%S')
-                    self._log(f"[增量] 已有数据截止于: {cutoff_str}，只抓取新评测")
+                    self._log(self._t(
+                        f"[增量] 已有数据截止于: {cutoff_str}，只抓取新评测",
+                        f"[Incremental] Existing data ends at {cutoff_str}; scraping newer reviews only.",
+                    ))
 
             # 加载已有数据
             if os.path.exists(output_path):
@@ -894,24 +1115,39 @@ class SteamReviewApp:
                         old_df = pd.read_csv(output_path, encoding='utf_8_sig')
                     elif ext_load == '.json':
                         old_df = pd.read_json(output_path, encoding='utf-8')
-                    self._log(f"[{mode_label}] 已加载 {len(old_df)} 条旧数据")
+                    self._log(self._t(
+                        f"[{mode_label}] 已加载 {len(old_df)} 条旧数据",
+                        f"[{mode_label}] Loaded {len(old_df)} existing reviews.",
+                    ))
                 except Exception as e:
-                    self._log(f"[警告] 无法加载已有文件: {e}，改为全量抓取")
+                    self._log(self._t(
+                        f"[警告] 无法加载已有文件: {e}，改为全量抓取",
+                        f"[Warning] Could not load existing file: {e}; using a full scrape.",
+                    ))
                     stop_before_ts = None
             else:
-                self._log(f"[{mode_label}] 无已有文件，改为全量抓取")
+                self._log(self._t(
+                    f"[{mode_label}] 无已有文件，改为全量抓取",
+                    f"[{mode_label}] No existing file found; using a full scrape.",
+                ))
 
         for i, lang in enumerate(selected_langs):
             if self.stop_event.is_set():
                 break
 
-            lang_name = LANGUAGES.get(lang, lang) if lang != 'all' else '所有语言'
-            self._log(f"[语言 {i+1}/{total_langs}] {lang_name}")
+            lang_name = enum_labels('languages', self.ui_language).get(lang, lang)
+            self._log(self._t(
+                f"[语言 {i+1}/{total_langs}] {lang_name}",
+                f"[Language {i+1}/{total_langs}] {lang_name}",
+            ))
 
             total_expected = get_review_count(app_id, language=lang, proxy=proxy)
             if limit and limit < total_expected:
                 total_expected = limit
-            self._log(f"[语言 {i+1}/{total_langs}] {lang_name}: 预计 {total_expected:,} 条")
+            self._log(self._t(
+                f"[语言 {i+1}/{total_langs}] {lang_name}: 预计 {total_expected:,} 条",
+                f"[Language {i+1}/{total_langs}] {lang_name}: about {total_expected:,} reviews",
+            ))
 
             def lang_progress(count, te=total_expected):
                 if te and te > 0:
@@ -930,12 +1166,16 @@ class SteamReviewApp:
                 total_expected=total_expected, selected_fields=selected_fields,
                 log_func=self._log, progress_func=lang_progress,
                 stop_event=self.stop_event,
-                stop_before_timestamp=stop_before_ts
+                stop_before_timestamp=stop_before_ts,
+                locale=self.ui_language,
             )
 
             if not df.empty:
                 all_dfs.append(df)
-                self._log(f"[语言 {i+1}/{total_langs}] {lang_name}: {len(df)} 条")
+                self._log(self._t(
+                    f"[语言 {i+1}/{total_langs}] {lang_name}: {len(df)} 条",
+                    f"[Language {i+1}/{total_langs}] {lang_name}: {len(df)} reviews",
+                ))
 
         if all_dfs:
             combined = pd.concat(all_dfs, ignore_index=True)
@@ -962,7 +1202,10 @@ class SteamReviewApp:
                 if dedup_cols:
                     combined = combined.drop_duplicates(subset=dedup_cols, keep='first')
                 added = len(combined) - len(old_df)
-                self._log(f"[{mode_label}] 新增 {max(0, added)} 条，合并后共 {len(combined)} 条")
+                self._log(self._t(
+                    f"[{mode_label}] 新增 {max(0, added)} 条，合并后共 {len(combined)} 条",
+                    f"[{mode_label}] Added {max(0, added)} reviews; {len(combined)} total.",
+                ))
 
             if '发布日期' in combined.columns:
                 if sd == 'asc':
@@ -982,15 +1225,28 @@ class SteamReviewApp:
             file_path = os.path.join(save_dir, file_name)
             os.makedirs(os.path.dirname(os.path.abspath(file_path)), exist_ok=True)
             try:
-                save_reviews(combined, file_path, fmt=fmt)
-                self._log(f"[保存] {file_path}")
+                save_reviews(
+                    combined, file_path, fmt=fmt, locale=self.ui_language)
+                self._log(self._t(
+                    f"[保存] {file_path}",
+                    f"[Saved] {file_path}",
+                ))
             except Exception as e:
-                self._log(f"[错误] 保存失败: {type(e).__name__}: {e}")
+                self._log(self._t(
+                    f"[错误] 保存失败: {type(e).__name__}: {e}",
+                    f"[Error] Save failed: {type(e).__name__}: {e}",
+                ))
         elif old_df is not None and not old_df.empty:
             if resume_mode:
-                self._log("[续抓] 未发现更旧的评测，无需续抓")
+                self._log(self._t(
+                    "[续抓] 未发现更旧的评测，无需续抓",
+                    "[Resume] No older reviews found.",
+                ))
             else:
-                self._log("[增量] 已是最新，无新增评测")
+                self._log(self._t(
+                    "[增量] 已是最新，无新增评测",
+                    "[Incremental] Already up to date; no new reviews.",
+                ))
             self.df = pd.DataFrame()
         else:
             self.df = pd.DataFrame()
@@ -1003,35 +1259,50 @@ class SteamReviewApp:
             self.preview_btn.configure(state=tk.NORMAL)
             self.progress_var.set(100)
             self.progress_label.configure(
-                text=f"✓ 完成 · 共 {count} 条 · 已自动保存",
+                text=self._t(
+                    f"✓ 完成 · 共 {count} 条 · 已自动保存",
+                    f"✓ Complete · {count} reviews · Saved automatically",
+                ),
                 style='Success.Status.TLabel'
             )
         else:
-            self.progress_label.configure(text="未获取到新数据", style='Status.TLabel')
+            self.progress_label.configure(
+                text=self._t("未获取到新数据", "No new data received"),
+                style='Status.TLabel')
 
     def _on_scrape_done_error(self):
         self.is_running = False
         self.start_btn.configure(state=tk.NORMAL)
         self.stop_btn.configure(state=tk.DISABLED)
-        self.progress_label.configure(text="抓取出错，请查看运行日志", style='Error.Status.TLabel')
+        self.progress_label.configure(
+            text=self._t(
+                "抓取出错，请查看运行日志",
+                "Scrape failed; check the activity log.",
+            ),
+            style='Error.Status.TLabel')
 
     def _stop_scrape(self):
         self.stop_event.set()
         self.stop_btn.configure(state=tk.DISABLED)
-        self.progress_label.configure(text="正在安全停止…", style='Status.TLabel')
-        self._log("[停止] 正在停止...")
+        self.progress_label.configure(
+            text=self._t("正在安全停止…", "Stopping safely…"),
+            style='Status.TLabel')
+        self._log(self._t("[停止] 正在停止...", "[Stopped] Stopping safely..."))
 
     def _preview_data(self):
         if self.df is None or self.df.empty:
             return
 
         win = tk.Toplevel(self.root)
-        win.title(f"数据预览 (共 {len(self.df)} 条)")
+        win.title(self._t(
+            f"数据预览 (共 {len(self.df)} 条)",
+            f"Data preview ({len(self.df)} reviews)",
+        ))
         win.geometry("800x400")
 
         tree = ttk.Treeview(win, columns=list(self.df.columns), show='headings')
         for col in self.df.columns:
-            tree.heading(col, text=col)
+            tree.heading(col, text=field_labels(self.ui_language).get(col, col))
             if col == '评测内容':
                 tree.column(col, width=250, minwidth=100)
             elif col == '作者ID':
@@ -1057,15 +1328,16 @@ class SteamReviewApp:
         selected_langs = [k for k, v in self.lang_vars.items() if v.get()]
         selected_fields = [k for k, v in self.field_vars.items() if v.get()]
         config = {
+            'ui_language': self.ui_language,
             'proxy': self.proxy_entry.get().strip(),
             'all_languages': self.all_lang_var.get(),
             'languages': selected_langs,
-            'review_type': self.review_type_var.get(),
-            'purchase_type': self.purchase_type_var.get(),
-            'filter_type': self.filter_type_var.get(),
-            'sort_direction': self.sort_dir_var.get(),
-            'day_range': self.day_range_var.get(),
-            'format': self.fmt_var.get(),
+            'review_type_key': self._get_review_type_key(),
+            'purchase_type_key': self._get_purchase_type_key(),
+            'filter_type_key': self._get_filter_type_key(),
+            'sort_direction_key': self._get_sort_direction_key(),
+            'day_range_days': self._get_day_range(),
+            'format_key': self._get_fmt_key(),
             'save_dir': self.save_dir_var.get(),
             'limit': self.limit_entry.get().strip(),
             'per_page': self.per_page_var.get(),
@@ -1102,12 +1374,66 @@ class SteamReviewApp:
                 for lk in config['languages']:
                     if lk in self.lang_vars:
                         self.lang_vars[lk].set(True)
-            if config.get('review_type'): self.review_type_var.set(config['review_type'])
-            if config.get('purchase_type'): self.purchase_type_var.set(config['purchase_type'])
-            if config.get('filter_type'): self.filter_type_var.set(config['filter_type'])
-            if config.get('sort_direction'): self.sort_dir_var.set(config['sort_direction'])
-            if config.get('day_range'): self.day_range_var.set(config['day_range'])
-            if config.get('format'): self.fmt_var.set(config['format'])
+            review_key = config.get('review_type_key')
+            if not review_key and config.get('review_type'):
+                review_key = self._enum_key(
+                    'review_types', config['review_type'], 'all')
+            if review_key:
+                self.review_type_var.set(
+                    self._enum_display('review_types', review_key))
+
+            purchase_key = config.get('purchase_type_key')
+            if not purchase_key and config.get('purchase_type'):
+                purchase_key = self._enum_key(
+                    'purchase_types', config['purchase_type'], 'all')
+            if purchase_key:
+                self.purchase_type_var.set(
+                    self._enum_display('purchase_types', purchase_key))
+
+            filter_key = config.get('filter_type_key')
+            if not filter_key and config.get('filter_type'):
+                filter_key = self._enum_key(
+                    'filter_types', config['filter_type'], 'recent')
+            if filter_key:
+                self.filter_type_var.set(
+                    self._enum_display('filter_types', filter_key))
+
+            sort_key = config.get('sort_direction_key')
+            if not sort_key and config.get('sort_direction'):
+                sort_key = self._enum_key(
+                    'sort_directions', config['sort_direction'], 'desc')
+            if sort_key:
+                self.sort_dir_var.set(
+                    self._enum_display('sort_directions', sort_key))
+
+            if 'day_range_days' in config:
+                days = config.get('day_range_days')
+                if days is not None:
+                    try:
+                        days = int(days)
+                    except (TypeError, ValueError):
+                        days = None
+                self.day_range_var.set(
+                    self._day_range_labels().get(
+                        days, self._day_range_labels()[None]))
+            elif config.get('day_range'):
+                legacy_days = None
+                for locale in SUPPORTED_LOCALES:
+                    for days, label in self._day_range_labels(locale).items():
+                        if config['day_range'] == label:
+                            legacy_days = days
+                            break
+                self.day_range_var.set(
+                    self._day_range_labels().get(
+                        legacy_days, self._day_range_labels()[None]))
+
+            format_key = config.get('format_key')
+            if not format_key and config.get('format'):
+                format_key = self._enum_key(
+                    'output_formats', config['format'], 'xlsx')
+            if format_key:
+                self.fmt_var.set(
+                    self._enum_display('output_formats', format_key))
             if config.get('save_dir') and os.path.isdir(config['save_dir']):
                 self.save_dir_var.set(config['save_dir'])
             if config.get('limit'):

@@ -125,8 +125,26 @@ jobs:
           "gui=$guiPath" >> $env:GITHUB_OUTPUT
           "cli=$cliPath" >> $env:GITHUB_OUTPUT
 
+      - name: Prepare release notes from changelog
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          $version = $env:RELEASE_TAG -replace '^v', ''
+          $escapedVersion = [regex]::Escape($version)
+          $changelog = Get-Content -LiteralPath "CHANGELOG.md" -Raw -Encoding utf8
+          $pattern = "(?ms)^## \[$escapedVersion\].*?(?=^## \[|\z)"
+          $releaseNotes = [regex]::Match($changelog, $pattern)
+
+          if (-not $releaseNotes.Success) {
+            throw "CHANGELOG.md does not contain a release section for version '$version'."
+          }
+
+          $releaseNotes.Value.Trim() |
+            Set-Content -LiteralPath "dist\RELEASE_NOTES.md" -Encoding utf8
+
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: steam-review-scraper-${{ steps.release.outputs.tag }}
           path: |
@@ -168,5 +186,5 @@ jobs:
             "$env:CLI_PATH" `
             "dist\SHA256SUMS.txt" `
             --verify-tag `
-            --generate-notes `
+            --notes-file "dist\RELEASE_NOTES.md" `
             --latest

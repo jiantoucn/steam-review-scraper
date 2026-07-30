@@ -42,7 +42,7 @@ a = Analysis(
     ['steam_review_scraper_gui.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('steam-review-scraper.png', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

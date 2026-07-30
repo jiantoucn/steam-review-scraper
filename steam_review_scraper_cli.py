@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""steam-review-scraper - CLI 入口（无 GUI 依赖）
-打包时不引入 tkinter，体积更小。
+"""steam-review-scraper - bilingual CLI entry point (no GUI dependency).
+
+使用 ``--ui-language zh-CN|en`` 切换命令行帮助与运行消息。
 """
 from steam_review_scraper_core import run_cli
 

@@ -19,6 +19,12 @@ import requests
 import pandas as pd
 
 from steam_review_scraper_version import __version__ as APP_VERSION
+from steam_review_scraper_i18n import (
+    DEFAULT_LOCALE,
+    enum_labels,
+    normalize_locale,
+    tr,
+)
 
 if sys.platform == 'win32':
     try:
@@ -75,29 +81,12 @@ def get_system_proxy():
 # ---------------------------------------------------------------------------
 # 常量：API 值 ↔ 中文显示名
 # ---------------------------------------------------------------------------
-LANGUAGES = {
-    'all': '所有语言',
-    'arabic': '阿拉伯语', 'bulgarian': '保加利亚语',
-    'schinese': '简体中文', 'tchinese': '繁体中文',
-    'czech': '捷克语', 'danish': '丹麦语', 'dutch': '荷兰语',
-    'english': '英语', 'finnish': '芬兰语', 'french': '法语',
-    'german': '德语', 'greek': '希腊语', 'hungarian': '匈牙利语',
-    'indonesian': '印尼语', 'italian': '意大利语',
-    'japanese': '日语', 'koreana': '韩语',
-    'norwegian': '挪威语', 'polish': '波兰语',
-    'portuguese': '葡萄牙语', 'brazilian': '葡萄牙语(巴西)',
-    'romanian': '罗马尼亚语', 'russian': '俄语',
-    'spanish': '西班牙语', 'latam': '西班牙语(拉美)',
-    'swedish': '瑞典语', 'thai': '泰语',
-    'turkish': '土耳其语', 'ukrainian': '乌克兰语',
-    'vietnamese': '越南语',
-}
-
-REVIEW_TYPES = {'all': '全部', 'positive': '仅好评', 'negative': '仅差评'}
-PURCHASE_TYPES = {'all': '全部', 'steam': '仅 Steam 购买', 'non_steam': '仅非 Steam 购买 (如激活码)'}
-FILTER_TYPES = {'recent': '按发布时间', 'updated': '按更新时间', 'all': '综合排序', 'funny': '按欢乐数', 'votes': '按点赞数'}
-SORT_DIRECTIONS = {'desc': '从最新开始', 'asc': '从最早开始'}
-OUTPUT_FORMATS = {'xlsx': 'Excel (.xlsx)', 'csv': 'CSV (.csv)', 'json': 'JSON (.json)'}
+LANGUAGES = enum_labels('languages')
+REVIEW_TYPES = enum_labels('review_types')
+PURCHASE_TYPES = enum_labels('purchase_types')
+FILTER_TYPES = enum_labels('filter_types')
+SORT_DIRECTIONS = enum_labels('sort_directions')
+OUTPUT_FORMATS = enum_labels('output_formats')
 
 ALL_FIELDS = [
     '作者ID', '作者游戏时长(小时)', '上次游玩时长(小时)',
@@ -123,27 +112,27 @@ def extract_app_id(text):
     return text
 
 
-def parse_semantic_version(value):
+def parse_semantic_version(value, locale=DEFAULT_LOCALE):
     """Return a comparable (major, minor, patch) tuple for a release version."""
     match = re.fullmatch(
         r'v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?',
         str(value).strip(),
     )
     if not match:
-        raise ValueError(f'无效的版本号: {value}')
+        raise ValueError(tr(locale, 'invalid_version', value=value))
     return tuple(int(part) for part in match.groups())
 
 
-def compare_versions(candidate, current):
+def compare_versions(candidate, current, locale=DEFAULT_LOCALE):
     """Compare two semantic versions: 1 newer, 0 equal, -1 older."""
-    candidate_version = parse_semantic_version(candidate)
-    current_version = parse_semantic_version(current)
+    candidate_version = parse_semantic_version(candidate, locale=locale)
+    current_version = parse_semantic_version(current, locale=locale)
     return (candidate_version > current_version) - (
         candidate_version < current_version
     )
 
 
-def get_latest_github_release(proxy=None):
+def get_latest_github_release(proxy=None, locale=DEFAULT_LOCALE):
     """Fetch and validate the latest public GitHub Release metadata."""
     proxies = {'http': proxy, 'https': proxy} if proxy else None
     response = requests.get(
@@ -160,7 +149,7 @@ def get_latest_github_release(proxy=None):
     payload = response.json()
     tag_name = payload.get('tag_name') if isinstance(payload, dict) else None
     html_url = payload.get('html_url') if isinstance(payload, dict) else None
-    parse_semantic_version(tag_name)
+    parse_semantic_version(tag_name, locale=locale)
     if not isinstance(html_url, str) or not html_url.startswith(
         f'https://github.com/{GITHUB_REPOSITORY}/releases/'
     ):
@@ -216,34 +205,41 @@ def get_review_count(app_id, language='all', review_type='all', purchase_type='a
     return 0
 
 
-def validate_per_page(value):
+def validate_per_page(value, locale=DEFAULT_LOCALE):
     """Return a valid Steam page size or raise a user-facing ValueError."""
     try:
         per_page = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError("每次请求数量必须为整数") from exc
+        raise ValueError(tr(locale, 'per_page_integer')) from exc
     if not 1 <= per_page <= MAX_REVIEWS_PER_REQUEST:
-        raise ValueError(
-            f"每次请求数量必须在 1 到 {MAX_REVIEWS_PER_REQUEST} 之间"
-            f"（Steam API 单次上限为 {MAX_REVIEWS_PER_REQUEST}）"
-        )
+        raise ValueError(tr(
+            locale,
+            'per_page_range',
+            maximum=MAX_REVIEWS_PER_REQUEST,
+        ))
     return per_page
 
 
-def estimate_time(total_reviews, per_page, interval, jitter, selected_langs_count):
+def estimate_time(total_reviews, per_page, interval, jitter,
+                  selected_langs_count, locale=DEFAULT_LOCALE):
     if total_reviews <= 0 or per_page <= 0 or selected_langs_count <= 0:
-        return "未知"
+        return tr(locale, 'time_unknown')
     pages = -(-total_reviews // per_page)
     # 抖动的期望值为 0，不应重复计入估算；负间隔按 0 处理。
     total_seconds = pages * max(0, interval) * selected_langs_count
     if total_seconds < 60:
-        return f"约 {int(total_seconds)} 秒"
+        return tr(locale, 'time_seconds', seconds=int(total_seconds))
     elif total_seconds < 3600:
-        return f"约 {int(total_seconds // 60)} 分钟"
+        return tr(locale, 'time_minutes', minutes=int(total_seconds // 60))
     else:
         hours = int(total_seconds // 3600)
         mins = int((total_seconds % 3600) // 60)
-        return f"约 {hours} 小时 {mins} 分钟"
+        return tr(
+            locale,
+            'time_hours_minutes',
+            hours=hours,
+            minutes=mins,
+        )
 
 
 def get_steam_reviews(app_id, max_reviews=None, language='all',
@@ -253,15 +249,16 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
                       retry_count=3, retry_interval=60,
                       total_expected=None, selected_fields=None,
                       proxy=None, log_func=None, progress_func=None,
-                      stop_event=None, stop_before_timestamp=None):
+                      stop_event=None, stop_before_timestamp=None,
+                      locale=DEFAULT_LOCALE):
     def log(msg):
         if log_func:
             log_func(msg)
 
     if not str(app_id).isdigit():
-        raise ValueError("app_id 必须是纯数字")
+        raise ValueError(tr(locale, 'invalid_app_id_core'))
     if max_reviews is not None and max_reviews < 0:
-        raise ValueError("max_reviews 不能为负数")
+        raise ValueError(tr(locale, 'negative_max_reviews'))
     per_page = max(1, min(int(per_page), MAX_REVIEWS_PER_REQUEST))
     interval = max(0.0, float(interval))
     jitter = max(0.0, float(jitter))
@@ -294,15 +291,15 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
         time.sleep(max(0.0, seconds))
         return False
 
-    log(f"[开始] 抓取游戏 {app_id}，语言: {language}")
+    log(tr(locale, 'log_start', app_id=app_id, language=language))
 
     while True:
         if stop_event and stop_event.is_set():
-            log("[停止] 用户已取消抓取。")
+            log(tr(locale, 'log_stopped'))
             break
 
         if max_reviews and len(reviews_data) >= max_reviews:
-            log("[完成] 已达到目标数量。")
+            log(tr(locale, 'log_target_reached'))
             break
 
         params['cursor'] = cursor
@@ -312,23 +309,27 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
             response.encoding = 'utf-8'
 
             if response.status_code == 429:
-                raise Exception("HTTP 429 被限流，请求过于频繁")
+                raise Exception(tr(locale, 'http_rate_limited'))
             if response.status_code == 403:
-                raise Exception("HTTP 403 被拒绝，可能需要代理")
+                raise Exception(tr(locale, 'http_forbidden'))
             if response.status_code != 200:
                 raise Exception(f"HTTP {response.status_code}")
 
             data = response.json()
 
             if data.get('success') != 1:
-                log(f"[警告] API 返回失败: {data.get('error', '未知错误')}")
+                log(tr(
+                    locale,
+                    'log_api_failed',
+                    error=data.get('error', tr(locale, 'unknown_error')),
+                ))
                 break
 
             consecutive_failures = 0
             reviews = data.get('reviews', [])
 
             if not reviews:
-                log("[完成] 无更多评论。")
+                log(tr(locale, 'log_no_more_reviews'))
                 break
 
             page_data = []
@@ -391,71 +392,92 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
                 progress_func(len(reviews_data))
 
             if reached_cutoff:
-                log("[截止] 已到达已有数据，停止抓取。")
+                log(tr(locale, 'log_cutoff_reached'))
                 break
 
             if total_expected and total_expected > 0:
-                log(f"[进度] 已抓取 {len(reviews_data)} / {total_expected} 条 ({len(reviews_data)*100//total_expected}%)")
+                log(tr(
+                    locale,
+                    'log_progress_total',
+                    count=len(reviews_data),
+                    total=total_expected,
+                    percent=len(reviews_data) * 100 // total_expected,
+                ))
             else:
-                log(f"[进度] 已抓取 {len(reviews_data)} 条")
+                log(tr(locale, 'log_progress', count=len(reviews_data)))
 
             if max_reviews and len(reviews_data) >= max_reviews:
-                log("[完成] 已达到目标数量。")
+                log(tr(locale, 'log_target_reached'))
                 break
 
             new_cursor = data.get('cursor')
             if not new_cursor or new_cursor == cursor:
-                log("[结束] 游标未更新。")
+                log(tr(locale, 'log_cursor_unchanged'))
                 break
             cursor = new_cursor
 
             sleep_time = max(0.0, interval + random.uniform(-jitter, jitter))
             if wait_or_stopped(sleep_time):
-                log("[停止] 用户已取消抓取。")
+                log(tr(locale, 'log_stopped'))
                 break
 
         except requests.exceptions.Timeout:
             consecutive_failures += 1
-            log(f"[错误] 请求超时 ({consecutive_failures}/{retry_count})")
+            log(tr(
+                locale, 'log_timeout',
+                failures=consecutive_failures, retries=retry_count,
+            ))
             if consecutive_failures > retry_count:
-                log("[错误] 超时次数过多，停止。")
+                log(tr(locale, 'log_too_many_timeouts'))
                 break
-            log(f"[等待] {retry_interval} 秒后重试...")
+            log(tr(locale, 'log_retry_wait', seconds=retry_interval))
             if wait_or_stopped(retry_interval):
-                log("[停止] 用户已取消抓取。")
+                log(tr(locale, 'log_stopped'))
                 break
 
         except requests.exceptions.ProxyError as e:
             consecutive_failures += 1
-            log(f"[错误] 代理错误 ({consecutive_failures}/{retry_count}): {e}")
+            log(tr(
+                locale, 'log_proxy_error',
+                failures=consecutive_failures, retries=retry_count, error=e,
+            ))
             if consecutive_failures > retry_count:
-                log("[错误] 代理错误次数过多，停止。")
+                log(tr(locale, 'log_too_many_proxy_errors'))
                 break
-            log(f"[等待] {retry_interval} 秒后重试...")
+            log(tr(locale, 'log_retry_wait', seconds=retry_interval))
             if wait_or_stopped(retry_interval):
-                log("[停止] 用户已取消抓取。")
+                log(tr(locale, 'log_stopped'))
                 break
 
         except requests.exceptions.ConnectionError as e:
             consecutive_failures += 1
-            log(f"[错误] 连接失败 ({consecutive_failures}/{retry_count}): {e}")
+            log(tr(
+                locale, 'log_connection_error',
+                failures=consecutive_failures, retries=retry_count, error=e,
+            ))
             if consecutive_failures > retry_count:
-                log("[错误] 连接失败次数过多，停止。")
+                log(tr(locale, 'log_too_many_connection_errors'))
                 break
-            log(f"[等待] {retry_interval} 秒后重试...")
+            log(tr(locale, 'log_retry_wait', seconds=retry_interval))
             if wait_or_stopped(retry_interval):
-                log("[停止] 用户已取消抓取。")
+                log(tr(locale, 'log_stopped'))
                 break
 
         except Exception as e:
             consecutive_failures += 1
-            log(f"[错误] 异常 ({consecutive_failures}/{retry_count}): {type(e).__name__}: {e}")
+            log(tr(
+                locale, 'log_unexpected_error',
+                failures=consecutive_failures,
+                retries=retry_count,
+                error_type=type(e).__name__,
+                error=e,
+            ))
             if consecutive_failures > retry_count:
-                log("[错误] 失败次数过多，停止。")
+                log(tr(locale, 'log_too_many_errors'))
                 break
-            log(f"[等待] {retry_interval} 秒后重试...")
+            log(tr(locale, 'log_retry_wait', seconds=retry_interval))
             if wait_or_stopped(retry_interval):
-                log("[停止] 用户已取消抓取。")
+                log(tr(locale, 'log_stopped'))
                 break
             continue
 
@@ -482,10 +504,10 @@ def clean_review_content(df):
     return df
 
 
-def save_reviews(df, file_name, fmt='xlsx'):
+def save_reviews(df, file_name, fmt='xlsx', locale=DEFAULT_LOCALE):
     fmt = str(fmt).lower().lstrip('.')
     if fmt not in OUTPUT_FORMATS:
-        raise ValueError(f"不支持的输出格式: {fmt}")
+        raise ValueError(tr(locale, 'unsupported_output_format', fmt=fmt))
     df = clean_review_content(df)
     if fmt == 'xlsx':
         _save_xlsx_with_formatting(df, file_name)
@@ -577,7 +599,17 @@ def _get_extreme_date(file_path, mode='max'):
 # ---------------------------------------------------------------------------
 # CLI 入口
 # ---------------------------------------------------------------------------
-def run_cli():
+def _get_requested_cli_locale(argv):
+    """Read --ui-language early so argparse help can use that language."""
+    for index, argument in enumerate(argv):
+        if argument.startswith('--ui-language='):
+            return normalize_locale(argument.split('=', 1)[1])
+        if argument == '--ui-language' and index + 1 < len(argv):
+            return normalize_locale(argv[index + 1])
+    return DEFAULT_LOCALE
+
+
+def run_cli(argv=None):
     """Headless CLI entry point. 无 GUI 依赖。"""
     if sys.platform == 'win32':
         try:
@@ -585,65 +617,71 @@ def run_cli():
         except Exception:
             pass
 
+    cli_args = list(sys.argv[1:] if argv is None else argv)
+    locale = _get_requested_cli_locale(cli_args)
     parser = argparse.ArgumentParser(
-        description="steam-review-scraper - Steam review scraper",
+        description=tr(locale, 'cli_description'),
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            "示例: python steam_review_scraper_cli.py --app-id 730 "
-            "--max-reviews 100 -l schinese -o reviews.xlsx"
-        )
+        epilog=tr(locale, 'cli_example'),
     )
 
     parser.add_argument('--version', action='version',
                         version=f'steam-review-scraper {APP_VERSION}')
+    parser.add_argument('--ui-language', choices=['zh-CN', 'en'],
+                        default=locale, help=tr(locale, 'cli_help_ui_language'))
     parser.add_argument('--app-id', '-a', type=str, required=True,
-                        help='Steam App ID 或 Steam 商店 URL')
+                        help=tr(locale, 'cli_help_app_id'))
     parser.add_argument('--max-reviews', '-n', type=int, default=0,
-                        help='最大抓取数量 (0=全部，默认: 0)')
+                        help=tr(locale, 'cli_help_max_reviews'))
     parser.add_argument('--output', '-o', type=str, default=None,
-                        help='输出文件路径 (默认: steam-review-scraper-{app_id}.{fmt})')
+                        help=tr(locale, 'cli_help_output'))
     parser.add_argument('--format', '-f', type=str, default='xlsx',
-                        choices=['xlsx', 'csv', 'json'], help='输出格式 (默认: xlsx)')
+                        choices=['xlsx', 'csv', 'json'],
+                        help=tr(locale, 'cli_help_format'))
     parser.add_argument('--language', '-l', type=str, default='all',
-                        help='Steam 语言代码，如 schinese/english/all (默认: all)')
+                        help=tr(locale, 'cli_help_language'))
     parser.add_argument('--review-type', type=str, default='all',
-                        choices=['all', 'positive', 'negative'], help='评测类型 (默认: all)')
+                        choices=['all', 'positive', 'negative'],
+                        help=tr(locale, 'cli_help_review_type'))
     parser.add_argument('--purchase-type', type=str, default='all',
-                        choices=['all', 'steam', 'non_steam'], help='购买类型 (默认: all)')
+                        choices=['all', 'steam', 'non_steam'],
+                        help=tr(locale, 'cli_help_purchase_type'))
     parser.add_argument('--filter', type=str, default='recent',
-                        choices=['recent', 'updated', 'all', 'funny', 'votes'], help='排序依据 (默认: recent)')
+                        choices=['recent', 'updated', 'all', 'funny', 'votes'],
+                        help=tr(locale, 'cli_help_filter'))
     parser.add_argument('--day-range', type=int, default=None,
-                        help='时间范围（天），如 7/30/90/180/365 (默认: 全部)')
+                        help=tr(locale, 'cli_help_day_range'))
     parser.add_argument('--sort', type=str, default='desc',
-                        choices=['desc', 'asc'], help='排序方向 (默认: desc)')
+                        choices=['desc', 'asc'], help=tr(locale, 'cli_help_sort'))
     parser.add_argument('--per-page', type=int, default=100,
-                        help='每次请求数量 1-100 (默认: 100)')
+                        help=tr(locale, 'cli_help_per_page'))
     parser.add_argument('--interval', type=float, default=5.0,
-                        help='请求间隔秒数 (默认: 5.0)')
+                        help=tr(locale, 'cli_help_interval'))
     parser.add_argument('--jitter', type=float, default=3.0,
-                        help='间隔浮动秒数 (默认: 3.0)')
+                        help=tr(locale, 'cli_help_jitter'))
     parser.add_argument('--retry-count', type=int, default=3,
-                        help='最大重试次数 (默认: 3)')
+                        help=tr(locale, 'cli_help_retry_count'))
     parser.add_argument('--retry-interval', type=float, default=60.0,
-                        help='重试间隔秒数 (默认: 60.0)')
+                        help=tr(locale, 'cli_help_retry_interval'))
     parser.add_argument('--proxy', type=str, default=None,
-                        help='代理地址，如 http://127.0.0.1:7890')
+                        help=tr(locale, 'cli_help_proxy'))
     parser.add_argument('--fields', type=str, default=None,
-                        help='抓取字段，逗号分隔，如 "评测内容,好评/差评,发布日期" (默认: 全部字段)')
+                        help=tr(locale, 'cli_help_fields'))
     parser.add_argument('--config', '-c', type=str, default=None,
-                        help='从配置文件加载默认值 (JSON)')
+                        help=tr(locale, 'cli_help_config'))
     parser.add_argument('--quiet', '-q', action='store_true',
-                        help='静默模式：只输出最终结果')
+                        help=tr(locale, 'cli_help_quiet'))
     parser.add_argument('--incremental', '-i', action='store_true',
-                        help='增量更新：只抓取比已有文件新的评测（适合完整数据集快速更新）')
+                        help=tr(locale, 'cli_help_incremental'))
     parser.add_argument('--resume', '-r', action='store_true',
-                        help='断点续抓：从已有文件最旧日期继续向后抓取，适合补全中断的抓取')
+                        help=tr(locale, 'cli_help_resume'))
 
-    args = parser.parse_args()
+    args = parser.parse_args(cli_args)
+    locale = normalize_locale(args.ui_language)
 
     # --resume 和 --incremental 互斥
     if args.incremental and args.resume:
-        print("[错误] --incremental 和 --resume 不能同时使用", file=sys.stderr)
+        print(tr(locale, 'cli_modes_mutually_exclusive'), file=sys.stderr)
         sys.exit(2)
 
     # --- 从配置文件加载默认值 ---
@@ -668,13 +706,13 @@ def run_cli():
             if args.fields is None and cfg.get('selected_fields'):
                 args.fields = ','.join(cfg['selected_fields'])
         except Exception as e:
-            print(f"[错误] 配置文件加载失败: {e}", file=sys.stderr)
+            print(tr(locale, 'cli_config_failed', error=e), file=sys.stderr)
             sys.exit(2)
 
     # --- 解析 App ID ---
     app_id = extract_app_id(args.app_id)
     if not app_id or not app_id.isdigit():
-        print(f"[错误] 无效的 App ID: {args.app_id}", file=sys.stderr)
+        print(tr(locale, 'cli_invalid_app_id', value=args.app_id), file=sys.stderr)
         sys.exit(2)
 
     # --- 解析字段 ---
@@ -683,12 +721,14 @@ def run_cli():
         selected_fields = [f.strip() for f in args.fields.split(',') if f.strip()]
         unknown = [f for f in selected_fields if f not in ALL_FIELDS]
         if unknown:
-            print(f"[警告] 未知字段: {', '.join(unknown)}", file=sys.stderr)
+            print(tr(
+                locale, 'cli_unknown_fields', fields=', '.join(unknown)
+            ), file=sys.stderr)
 
     # --- 设置参数 ---
     limit = args.max_reviews if args.max_reviews > 0 else None
     try:
-        per_page = validate_per_page(args.per_page)
+        per_page = validate_per_page(args.per_page, locale=locale)
     except ValueError as exc:
         parser.error(str(exc))
     day_range = str(args.day_range * 86400) if args.day_range else None
@@ -725,16 +765,20 @@ def run_cli():
     resume_mode = False
 
     if args.incremental or args.resume:
-        mode_label = "续抓" if args.resume else "增量"
+        mode_label = tr(
+            locale, 'mode_resume' if args.resume else 'mode_incremental'
+        )
         resume_mode = args.resume
-        log(f"[{mode_label}] 检查已有文件...")
+        log(tr(locale, 'cli_check_existing', mode=mode_label))
 
         # 续抓模式：不设截止点，全量抓取后靠合并去重
         if not args.resume:
             stop_before_ts = get_latest_scrape_date(output_path)
             if stop_before_ts is not None:
                 cutoff_str = datetime.fromtimestamp(stop_before_ts).strftime('%Y-%m-%d %H:%M:%S')
-                log(f"[增量] 已有数据截止于: {cutoff_str}，只抓取此日期之后的新评测")
+                log(tr(
+                    locale, 'cli_incremental_cutoff', cutoff=cutoff_str
+                ))
 
         # 加载已有数据
         if os.path.exists(output_path):
@@ -748,22 +792,25 @@ def run_cli():
                     old_df = pd.read_json(output_path, encoding='utf-8')
                 old_count = len(old_df)
                 old_oldest = str(pd.to_datetime(old_df['发布日期']).min())[:19] if not old_df.empty and '发布日期' in old_df.columns else '?'
-                log(f"[{mode_label}] 已加载 {old_count} 条旧数据 (最早: {old_oldest})")
+                log(tr(
+                    locale, 'cli_loaded_existing',
+                    mode=mode_label, count=old_count, oldest=old_oldest,
+                ))
             except Exception as e:
-                log(f"[警告] 无法加载已有文件: {e}，改为全量抓取")
+                log(tr(locale, 'cli_load_existing_failed', error=e))
                 old_df = None
         else:
-            log(f"[{mode_label}] 无已有文件，改为全量抓取")
+            log(tr(locale, 'cli_no_existing', mode=mode_label))
 
     # --- 信号处理 ---
     stop_event = threading.Event()
     def signal_handler(sig, frame):
-        print("\n[停止] 正在停止...", flush=True)
+        print("\n" + tr(locale, 'cli_stopping'), flush=True)
         stop_event.set()
     signal.signal(signal.SIGINT, signal_handler)
 
     # --- 开始抓取 ---
-    log(f"[开始] 抓取游戏 {app_id}，语言: {args.language}")
+    log(tr(locale, 'log_start', app_id=app_id, language=args.language))
     df, cursor = get_steam_reviews(
         app_id, max_reviews=limit, language=args.language,
         review_type=args.review_type, purchase_type=args.purchase_type,
@@ -773,7 +820,7 @@ def run_cli():
         retry_count=args.retry_count, retry_interval=args.retry_interval,
         selected_fields=selected_fields,
         proxy=args.proxy, log_func=log, stop_event=stop_event,
-        stop_before_timestamp=stop_before_ts
+        stop_before_timestamp=stop_before_ts, locale=locale,
     )
 
     # --- 增量合并 ---
@@ -805,27 +852,36 @@ def run_cli():
             combined = combined.head(limit)
         df = combined
         added = len(df) - len(old_df)
-        log(f"[{mode_label}] 新增 {max(0, added)} 条，合并后共 {len(df)} 条")
+        log(tr(
+            locale, 'cli_merged',
+            mode=mode_label, added=max(0, added), total=len(df),
+        ))
     elif df is not None and not df.empty and old_df is not None and old_df.empty:
         pass
     elif (df is None or df.empty) and old_df is not None and not old_df.empty:
         if resume_mode:
-            print("[完成] 未发现更旧的评测，无需续抓。", flush=True)
+            print(tr(locale, 'cli_no_older'), flush=True)
         else:
-            print("[完成] 已是最新，无新增评测。", flush=True)
+            print(tr(locale, 'cli_no_new'), flush=True)
         sys.exit(0)
 
     if df is not None and not df.empty:
         out_dir = os.path.dirname(os.path.abspath(output_path))
         os.makedirs(out_dir, exist_ok=True)
         try:
-            save_reviews(df, output_path, fmt=fmt)
-            msg = f"[完成] 共保存 {len(df)} 条评测到文件: {os.path.abspath(output_path)}"
+            save_reviews(df, output_path, fmt=fmt, locale=locale)
+            msg = tr(
+                locale, 'cli_saved',
+                count=len(df), path=os.path.abspath(output_path),
+            )
             print(msg, flush=True)
             sys.exit(0)
         except Exception as e:
-            print(f"[错误] 保存失败: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+            print(tr(
+                locale, 'cli_save_failed',
+                error_type=type(e).__name__, error=e,
+            ), file=sys.stderr, flush=True)
             sys.exit(1)
     else:
-        print("[失败] 未抓取到任何数据。", file=sys.stderr, flush=True)
+        print(tr(locale, 'cli_no_data'), file=sys.stderr, flush=True)
         sys.exit(1)

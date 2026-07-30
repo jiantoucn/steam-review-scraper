@@ -1,5 +1,9 @@
 # steam-review-scraper
 
+<p align="center">
+  <img src="steam-review-scraper.png" width="144" alt="steam-review-scraper icon">
+</p>
+
 [![CI](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/ci.yml/badge.svg)](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/ci.yml)
 [![Steam network smoke test](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/network-smoke.yml/badge.svg)](https://github.com/jiantoucn/steam-review-scraper/actions/workflows/network-smoke.yml)
 
@@ -20,7 +24,8 @@ An unofficial Steam user review scraper with both GUI and CLI interfaces. It sup
 
 ### 功能
 
-- tkinter 中文图形界面，无需命令行操作
+- tkinter 中英双语图形界面，可在软件内切换语言，无需命令行操作
+- CLI 支持 `--ui-language zh-CN|en` 切换帮助、日志和错误信息语言
 - 根据 App ID、商店链接或游戏名称定位游戏
 - 支持 Steam 的 30 多种评测语言
 - 支持好评/差评、购买方式、时间范围和排序筛选
@@ -37,7 +42,7 @@ An unofficial Steam user review scraper with both GUI and CLI interfaces. It sup
 
 普通用户建议从仓库的 [Releases](../../releases) 页面下载：
 
-当前版本：`v1.0.1`
+当前版本：`v1.1.0`
 
 - `steam-review-scraper-vX.Y.Z.exe`：图形界面版本
 - `steam-review-scraper-cli-vX.Y.Z.exe`：命令行版本
@@ -154,7 +159,7 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 
 - `CI`：每次推送到 `main` 或创建 Pull Request 时，在 Python 3.11、3.12 和 3.13 上运行离线测试。
 - `Steam network smoke test`：每周一运行一次，也可以在 Actions 页面手动运行。
-- `Build and publish release`：点击一次即可自动读取项目版本、创建标签、测试、构建两个 Windows 程序、添加版本号后缀、生成 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
+- `Build and publish release`：点击一次即可自动读取项目版本、提取对应的中英双语更新日志、创建标签、测试、构建两个 Windows 程序、添加版本号后缀、生成 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
 
 推荐的一键发布方式：
 
@@ -163,7 +168,7 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 3. 选择 **Build and publish release**。
 4. 点击 **Run workflow**，分支保持为 `main`，再次点击绿色的 **Run workflow**。
 
-工作流会自动读取 `steam_review_scraper_version.py`，创建相应的版本标签并发布 Release。已有版本不会被覆盖；发布新版本前必须先更新代码版本和 `CHANGELOG.md`。
+工作流会自动读取 `steam_review_scraper_version.py`，从 `CHANGELOG.md` 提取同版本的中英双语段落作为 Release 说明，创建相应的版本标签并发布 Release。已有版本不会被覆盖；发布新版本前必须先更新代码版本和 `CHANGELOG.md`。
 
 ### 项目结构
 
@@ -175,7 +180,8 @@ steam_review_scraper_version.py 项目版本号的唯一来源
 test_steam_review_scraper.py    离线测试和可选网络测试
 steam-review-scraper.spec       GUI PyInstaller 配置
 steam-review-scraper-cli.spec   CLI PyInstaller 配置
-steam-review-scraper.ico        Windows 程序图标
+steam-review-scraper.png        项目图标源文件和软件内窗口图标
+steam-review-scraper.ico        由 PNG 生成的 Windows 可执行文件图标
 requirements.txt                固定版本的运行依赖
 requirements-build.txt          固定版本的打包依赖
 CHANGELOG.md                    版本更新记录
@@ -194,7 +200,8 @@ CHANGELOG.md                    版本更新记录
 
 ### Features
 
-- Chinese tkinter GUI with no command-line knowledge required
+- Bilingual Simplified Chinese and English tkinter GUI with in-app language switching and no command-line knowledge required
+- CLI localization via `--ui-language zh-CN|en` for help, logs, and errors
 - Resolve games by App ID, store URL, or game-name search
 - Support for more than 30 Steam review languages
 - Review type, purchase type, date range, filter, and sort controls
@@ -211,7 +218,7 @@ CHANGELOG.md                    版本更新记录
 
 Most users should download a prebuilt binary from [Releases](../../releases):
 
-Current version: `v1.0.1`
+Current version: `v1.1.0`
 
 - `steam-review-scraper-vX.Y.Z.exe`: graphical interface
 - `steam-review-scraper-cli-vX.Y.Z.exe`: command-line interface
@@ -328,7 +335,7 @@ The repository includes three GitHub Actions workflows:
 
 - `CI` runs the offline suite on Python 3.11, 3.12, and 3.13 for pushes to `main` and pull requests.
 - `Steam network smoke test` runs every Monday and can also be started manually.
-- `Build and publish release` is a one-click workflow that reads the project version, creates the tag, tests and builds both Windows applications, adds version suffixes, generates SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
+- `Build and publish release` is a one-click workflow that reads the project version, extracts its bilingual changelog section, creates the tag, tests and builds both Windows applications, adds version suffixes, generates SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
 
 Recommended one-click release:
 
@@ -337,7 +344,7 @@ Recommended one-click release:
 3. Select **Build and publish release**.
 4. Click **Run workflow**, keep `main` selected, and click the green **Run workflow** button.
 
-The workflow reads `steam_review_scraper_version.py`, creates the matching version tag, and publishes the Release. Existing releases are not overwritten; update the project version and `CHANGELOG.md` before publishing another version.
+The workflow reads `steam_review_scraper_version.py`, uses the matching bilingual section from `CHANGELOG.md` as the Release description, creates the matching version tag, and publishes the Release. Existing releases are not overwritten; update the project version and `CHANGELOG.md` before publishing another version.
 
 ### Project layout
 
@@ -349,7 +356,8 @@ steam_review_scraper_version.py Single source of truth for the project version
 test_steam_review_scraper.py    Offline tests and optional network smoke test
 steam-review-scraper.spec       GUI PyInstaller configuration
 steam-review-scraper-cli.spec   CLI PyInstaller configuration
-steam-review-scraper.ico        Windows application icon
+steam-review-scraper.png        Project icon source and in-app window icon
+steam-review-scraper.ico        Windows executable icon generated from the PNG
 requirements.txt                Pinned runtime dependencies
 requirements-build.txt          Pinned packaging dependencies
 CHANGELOG.md                    Release history
