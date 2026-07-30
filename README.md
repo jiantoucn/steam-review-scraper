@@ -9,9 +9,9 @@
 
 [中文](#中文) | [English](#english)
 
-一个带有图形界面和命令行界面的 Steam 用户评测抓取工具。支持多语言、筛选、批量任务、代理、增量更新，以及 Excel、CSV 和 JSON 导出。
+一个图形界面的 Steam 用户评测抓取工具。支持多语言、筛选、批量任务、代理、增量更新，以及 Excel、CSV 和 JSON 导出。
 
-An unofficial Steam user review scraper with both GUI and CLI interfaces. It supports multiple languages, filters, batch jobs, proxies, incremental updates, and Excel, CSV, or JSON exports.
+An unofficial GUI Steam user review scraper. It supports multiple languages, filters, batch jobs, proxies, incremental updates, and Excel, CSV, or JSON exports.
 
 > [!NOTE]
 > 本项目与 Valve 或 Steam 无关联。请合理设置请求间隔，并遵守 Steam 的相关条款。
@@ -25,7 +25,6 @@ An unofficial Steam user review scraper with both GUI and CLI interfaces. It sup
 ### 功能
 
 - tkinter 中英双语图形界面，可在软件内切换语言，无需命令行操作
-- CLI 支持 `--ui-language zh-CN|en` 切换帮助、日志和错误信息语言
 - 根据 App ID、商店链接或游戏名称定位游戏
 - 支持 Steam 的 30 多种评测语言
 - 支持好评/差评、购买方式、时间范围和排序筛选
@@ -42,10 +41,9 @@ An unofficial Steam user review scraper with both GUI and CLI interfaces. It sup
 
 普通用户建议从仓库的 [Releases](../../releases) 页面下载：
 
-当前版本：`v1.1.0`
+当前版本：`v1.1.1`
 
 - `steam-review-scraper-vX.Y.Z.exe`：图形界面版本
-- `steam-review-scraper-cli-vX.Y.Z.exe`：命令行版本
 - `SHA256SUMS.txt`：发布文件的 SHA-256 校验值
 
 ### 从源码运行
@@ -60,59 +58,6 @@ python -m pip install -r requirements.txt
 
 ```bash
 python steam_review_scraper_gui.py
-```
-
-使用命令行抓取 100 条 CS2 简体中文评测：
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --max-reviews 100 \
-  --language schinese \
-  --output reviews.xlsx
-```
-
-也可以直接传入 Steam 商店链接：
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id "https://store.steampowered.com/app/730/" \
-  --max-reviews 100
-```
-
-查看所有命令行参数：
-
-```bash
-python steam_review_scraper_cli.py --help
-```
-
-### 常用 CLI 示例
-
-仅抓取差评并导出 CSV：
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --review-type negative \
-  --format csv \
-  --output reviews.csv
-```
-
-仅导出指定字段：
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --max-reviews 200 \
-  --fields "评测内容,好评/差评,发布日期,点赞数"
-```
-
-使用代理：
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --proxy http://127.0.0.1:7890
 ```
 
 默认输出目录为程序旁边的 `reviews/`，默认文件名格式为：
@@ -144,11 +89,10 @@ python test_steam_review_scraper.py
 python -m pip install -r requirements-build.txt
 ```
 
-构建 Windows 图形界面和命令行程序：
+构建 Windows 图形界面程序：
 
 ```bash
 python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
-python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 ```
 
 构建结果位于 `dist/`。
@@ -159,7 +103,7 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 
 - `CI`：每次推送到 `main` 或创建 Pull Request 时，在 Python 3.11、3.12 和 3.13 上运行离线测试。
 - `Steam network smoke test`：每周一运行一次，也可以在 Actions 页面手动运行。
-- `Build and publish release`：点击一次即可自动读取项目版本、提取对应的中英双语更新日志、创建标签、测试、构建两个 Windows 程序、添加版本号后缀、生成 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
+- `Build and publish release`：点击一次即可自动读取项目版本、提取对应的中英双语更新日志、创建标签、测试、构建 GUI 程序、添加版本号后缀、生成 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
 
 推荐的一键发布方式：
 
@@ -173,13 +117,11 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 ### 项目结构
 
 ```text
-steam_review_scraper_core.py    核心 API、处理、导出和 CLI 逻辑
+steam_review_scraper_core.py    核心 API、处理和导出逻辑
 steam_review_scraper_gui.py     tkinter 图形界面
-steam_review_scraper_cli.py     CLI 入口
 steam_review_scraper_version.py 项目版本号的唯一来源
 test_steam_review_scraper.py    离线测试和可选网络测试
 steam-review-scraper.spec       GUI PyInstaller 配置
-steam-review-scraper-cli.spec   CLI PyInstaller 配置
 steam-review-scraper.png        项目图标源文件和软件内窗口图标
 steam-review-scraper.ico        由 PNG 生成的 Windows 可执行文件图标
 requirements.txt                固定版本的运行依赖
@@ -200,8 +142,7 @@ CHANGELOG.md                    版本更新记录
 
 ### Features
 
-- Bilingual Simplified Chinese and English tkinter GUI with in-app language switching and no command-line knowledge required
-- CLI localization via `--ui-language zh-CN|en` for help, logs, and errors
+- Bilingual Simplified Chinese and English tkinter GUI with in-app language switching
 - Resolve games by App ID, store URL, or game-name search
 - Support for more than 30 Steam review languages
 - Review type, purchase type, date range, filter, and sort controls
@@ -218,10 +159,9 @@ CHANGELOG.md                    版本更新记录
 
 Most users should download a prebuilt binary from [Releases](../../releases):
 
-Current version: `v1.1.0`
+Current version: `v1.1.1`
 
 - `steam-review-scraper-vX.Y.Z.exe`: graphical interface
-- `steam-review-scraper-cli-vX.Y.Z.exe`: command-line interface
 - `SHA256SUMS.txt`: SHA-256 checksums for the release files
 
 ### Run from source
@@ -236,59 +176,6 @@ Launch the GUI:
 
 ```bash
 python steam_review_scraper_gui.py
-```
-
-Fetch 100 Simplified Chinese reviews for CS2:
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --max-reviews 100 \
-  --language schinese \
-  --output reviews.xlsx
-```
-
-You can also pass a Steam store URL:
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id "https://store.steampowered.com/app/730/" \
-  --max-reviews 100
-```
-
-Show every CLI option:
-
-```bash
-python steam_review_scraper_cli.py --help
-```
-
-### CLI examples
-
-Export only negative reviews to CSV:
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --review-type negative \
-  --format csv \
-  --output reviews.csv
-```
-
-Export selected fields:
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --max-reviews 200 \
-  --fields "评测内容,好评/差评,发布日期,点赞数"
-```
-
-Use a proxy:
-
-```bash
-python steam_review_scraper_cli.py \
-  --app-id 730 \
-  --proxy http://127.0.0.1:7890
 ```
 
 The default output directory is `reviews/` beside the application. Default filenames use:
@@ -320,11 +207,10 @@ Install the pinned runtime and build dependencies:
 python -m pip install -r requirements-build.txt
 ```
 
-Build both Windows applications:
+Build the Windows GUI application:
 
 ```bash
 python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
-python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 ```
 
 Build outputs are written to `dist/`.
@@ -335,7 +221,7 @@ The repository includes three GitHub Actions workflows:
 
 - `CI` runs the offline suite on Python 3.11, 3.12, and 3.13 for pushes to `main` and pull requests.
 - `Steam network smoke test` runs every Monday and can also be started manually.
-- `Build and publish release` is a one-click workflow that reads the project version, extracts its bilingual changelog section, creates the tag, tests and builds both Windows applications, adds version suffixes, generates SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
+- `Build and publish release` is a one-click workflow that reads the project version, extracts its bilingual changelog section, creates the tag, tests and builds the Windows GUI application, adds a version suffix, generates SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
 
 Recommended one-click release:
 
@@ -349,13 +235,11 @@ The workflow reads `steam_review_scraper_version.py`, uses the matching bilingua
 ### Project layout
 
 ```text
-steam_review_scraper_core.py    Shared API, processing, export, and CLI logic
+steam_review_scraper_core.py    Shared API, processing, and export logic
 steam_review_scraper_gui.py     tkinter GUI
-steam_review_scraper_cli.py     CLI entry point
 steam_review_scraper_version.py Single source of truth for the project version
 test_steam_review_scraper.py    Offline tests and optional network smoke test
 steam-review-scraper.spec       GUI PyInstaller configuration
-steam-review-scraper-cli.spec   CLI PyInstaller configuration
 steam-review-scraper.png        Project icon source and in-app window icon
 steam-review-scraper.ico        Windows executable icon generated from the PNG
 requirements.txt                Pinned runtime dependencies

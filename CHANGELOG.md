@@ -8,6 +8,22 @@ All notable changes to `steam-review-scraper` are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.1] - 2026-07-30
+
+### 中文
+
+#### 变更
+
+- 后续 GitHub Release 仅提供 GUI 版本，不再打包或发布 CLI 可执行文件。
+- Release 资产调整为 `steam-review-scraper-vX.Y.Z.exe` 和 `SHA256SUMS.txt`。
+
+### English
+
+#### Changed
+
+- Future GitHub Releases provide the GUI build only; the CLI executable is no longer packaged or released.
+- Release assets are now limited to `steam-review-scraper-vX.Y.Z.exe` and `SHA256SUMS.txt`.
+
 ## [1.1.0] - 2026-07-30
 
 ### 中文
@@ -104,6 +120,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Added GitHub Actions for CI, scheduled network testing, tag-driven releases, SHA-256 checksums, and build provenance attestations.
 - Added one-click releases from the GitHub Actions page, including automatic version detection and tag creation.
 
+[1.1.1]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jiantoucn/steam-review-scraper/releases/tag/v1.0.0

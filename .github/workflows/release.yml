@@ -80,20 +80,15 @@ jobs:
       - name: Run offline tests
         run: python test_steam_review_scraper.py
 
-      - name: Build Windows executables
+      - name: Build Windows GUI executable
         run: |
           python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
-          python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
-
-      - name: Verify packaged CLI
-        run: .\dist\steam-review-scraper-cli.exe --help
 
       - name: Verify build outputs
         shell: pwsh
         run: |
           $requiredFiles = @(
-            "dist\steam-review-scraper.exe",
-            "dist\steam-review-scraper-cli.exe"
+            "dist\steam-review-scraper.exe"
           )
 
           foreach ($file in $requiredFiles) {
@@ -109,13 +104,10 @@ jobs:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
           $guiPath = "dist/steam-review-scraper-$env:RELEASE_TAG.exe"
-          $cliPath = "dist/steam-review-scraper-cli-$env:RELEASE_TAG.exe"
           Move-Item -LiteralPath "dist\steam-review-scraper.exe" -Destination $guiPath
-          Move-Item -LiteralPath "dist\steam-review-scraper-cli.exe" -Destination $cliPath
 
           Get-FileHash -Algorithm SHA256 @(
-            $guiPath,
-            $cliPath
+            $guiPath
           ) |
             ForEach-Object {
               "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
@@ -123,7 +115,6 @@ jobs:
             Set-Content -Encoding ascii "dist\SHA256SUMS.txt"
 
           "gui=$guiPath" >> $env:GITHUB_OUTPUT
-          "cli=$cliPath" >> $env:GITHUB_OUTPUT
 
       - name: Prepare release notes from changelog
         shell: pwsh
@@ -149,7 +140,6 @@ jobs:
           name: steam-review-scraper-${{ steps.release.outputs.tag }}
           path: |
             ${{ steps.package.outputs.gui }}
-            ${{ steps.package.outputs.cli }}
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -159,7 +149,6 @@ jobs:
         with:
           subject-path: |
             ${{ steps.package.outputs.gui }}
-            ${{ steps.package.outputs.cli }}
             dist/SHA256SUMS.txt
 
       - name: Create release tag
@@ -179,11 +168,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
           GUI_PATH: ${{ steps.package.outputs.gui }}
-          CLI_PATH: ${{ steps.package.outputs.cli }}
         run: |
           gh release create $env:RELEASE_TAG `
             "$env:GUI_PATH" `
-            "$env:CLI_PATH" `
             "dist\SHA256SUMS.txt" `
             --verify-tag `
             --notes-file "dist\RELEASE_NOTES.md" `
