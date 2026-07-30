@@ -34,6 +34,11 @@ CONFIG_FILE = 'steam-review-scraper-config.json'
 LEGACY_CONFIG_FILE = 'scraper_config.json'
 OUTPUT_PREFIX = 'steam-review-scraper'
 MAX_REVIEWS_PER_REQUEST = 100
+GITHUB_REPOSITORY = 'jiantoucn/steam-review-scraper'
+GITHUB_RELEASES_URL = f'https://github.com/{GITHUB_REPOSITORY}/releases'
+GITHUB_LATEST_RELEASE_API = (
+    f'https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest'
+)
 
 if getattr(sys, 'frozen', False):
     TOOL_DIR = os.path.dirname(sys.executable)
@@ -116,6 +121,51 @@ def extract_app_id(text):
     if match:
         return match.group(1)
     return text
+
+
+def parse_semantic_version(value):
+    """Return a comparable (major, minor, patch) tuple for a release version."""
+    match = re.fullmatch(
+        r'v?(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.-]+)?',
+        str(value).strip(),
+    )
+    if not match:
+        raise ValueError(f'无效的版本号: {value}')
+    return tuple(int(part) for part in match.groups())
+
+
+def compare_versions(candidate, current):
+    """Compare two semantic versions: 1 newer, 0 equal, -1 older."""
+    candidate_version = parse_semantic_version(candidate)
+    current_version = parse_semantic_version(current)
+    return (candidate_version > current_version) - (
+        candidate_version < current_version
+    )
+
+
+def get_latest_github_release(proxy=None):
+    """Fetch and validate the latest public GitHub Release metadata."""
+    proxies = {'http': proxy, 'https': proxy} if proxy else None
+    response = requests.get(
+        GITHUB_LATEST_RELEASE_API,
+        headers={
+            'Accept': 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': f'steam-review-scraper/{APP_VERSION}',
+        },
+        timeout=10,
+        proxies=proxies,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    tag_name = payload.get('tag_name') if isinstance(payload, dict) else None
+    html_url = payload.get('html_url') if isinstance(payload, dict) else None
+    parse_semantic_version(tag_name)
+    if not isinstance(html_url, str) or not html_url.startswith(
+        f'https://github.com/{GITHUB_REPOSITORY}/releases/'
+    ):
+        html_url = GITHUB_RELEASES_URL
+    return {'tag_name': tag_name, 'html_url': html_url}
 
 
 def get_game_name(app_id, proxy=None):

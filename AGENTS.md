@@ -4,7 +4,7 @@
 
 The project has been renamed and standardized as `steam-review-scraper`.
 
-- Current version: `1.0.0` (release tag `v1.0.0`)
+- Current version: `1.0.1` (release tag `v1.0.1`)
 - Version source: `steam_review_scraper_version.py`
 - Changelog: `CHANGELOG.md`
 - Public/product name: `steam-review-scraper`
@@ -19,6 +19,10 @@ The project has been renamed and standardized as `steam-review-scraper`.
 - Windows outputs:
   - `dist/steam-review-scraper.exe`
   - `dist/steam-review-scraper-cli.exe`
+- GitHub Release assets:
+  - `steam-review-scraper-vX.Y.Z.exe`
+  - `steam-review-scraper-cli-vX.Y.Z.exe`
+  - `SHA256SUMS.txt`
 - Icon: `steam-review-scraper.ico`
 - User config: `steam-review-scraper-config.json`
 - Default export name: `steam-review-scraper-{app_id}.{xlsx|csv|json}`
@@ -27,7 +31,7 @@ The project has been renamed and standardized as `steam-review-scraper`.
 
 Latest verification:
 
-- `python test_steam_review_scraper.py`: 14 offline tests passed; 1 optional Steam network smoke test skipped by default.
+- `python test_steam_review_scraper.py`: 16 offline tests passed; 1 optional Steam network smoke test skipped by default.
 - Both renamed PyInstaller builds succeeded.
 - The packaged CLI successfully fetched one App ID 730 review and exported/read back Excel.
 - The packaged GUI launched with the window title `steam-review-scraper`.
@@ -37,10 +41,11 @@ GitHub release setup:
 
 1. `.gitignore`, pinned dependency files, the MIT license, and all GitHub Actions workflows are present locally.
 2. The preferred release path is **Actions → Build and publish release → Run workflow**, with `main` selected.
-3. The release workflow reads `steam_review_scraper_version.py`, validates the version, runs tests, builds both Windows executables, generates the ZIP and SHA-256 checksums, creates the matching `v{version}` tag, attests the artifacts, and publishes the GitHub Release.
-4. Directly pushing a matching version tag such as `v1.0.0` remains supported.
-5. Never reuse, move, or overwrite an existing release tag. Increase the project version and update `CHANGELOG.md` before the next release.
-6. Do not commit `build/`, `dist/`, `reviews/`, `__pycache__/`, `.claude/`, or `steam-review-scraper-config.json`.
+3. The release workflow reads `steam_review_scraper_version.py`, validates the version, runs tests, builds both Windows executables, renames them with the `v{version}` suffix, generates SHA-256 checksums, creates the matching tag, attests the artifacts, and publishes the GitHub Release.
+4. Release assets contain the two versioned executables and `SHA256SUMS.txt`; do not recreate the duplicate Windows x64 ZIP or custom labels that hide filenames.
+5. Directly pushing a matching version tag such as `v1.0.1` remains supported.
+6. Never reuse, move, or overwrite an existing release tag. Increase the project version and update `CHANGELOG.md` before the next release.
+7. Do not commit `build/`, `dist/`, `reviews/`, `__pycache__/`, `.claude/`, or `steam-review-scraper-config.json`.
 
 ## Project overview
 
@@ -227,6 +232,8 @@ Exception (generic) → log + retry
 - Release tags must exactly match `v{__version__}`; the release workflow rejects mismatches.
 - For a one-click release, first push the intended release commit to `main` and wait for CI, then run **Build and publish release** manually from the Actions page with `main` selected.
 - The one-click workflow must remain restricted to `main`; it automatically creates the version tag only after tests, packaging, checksum generation, and artifact attestation succeed.
+- GitHub Release assets must use the names `steam-review-scraper-vX.Y.Z.exe` and `steam-review-scraper-cli-vX.Y.Z.exe`; local PyInstaller outputs keep their unversioned names.
+- The About-tab update checker uses GitHub's latest-release API through `get_latest_github_release()` and must keep network work off the tkinter main thread.
 - If the intended version tag already exists on another commit, stop and increase the project version. Never force-update a release tag.
 - **每次修改 GUI 代码后必须重新打包 .exe**，否则用户拿到的还是旧版本
 - GUI 打包: `pyinstaller "steam-review-scraper.spec"`

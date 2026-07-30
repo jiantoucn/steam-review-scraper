@@ -11,20 +11,22 @@ import os
 import sys
 import json
 import time
+import webbrowser
 from datetime import datetime
 
 import pandas as pd
+import requests
 
 # 从核心模块导入所有公共 API
 from steam_review_scraper_core import (
     APP_VERSION, CONFIG_FILE, LEGACY_CONFIG_FILE, OUTPUT_PREFIX, REVIEWS_DIR,
-    MAX_REVIEWS_PER_REQUEST,
+    MAX_REVIEWS_PER_REQUEST, GITHUB_RELEASES_URL,
     LANGUAGES, REVIEW_TYPES, PURCHASE_TYPES, FILTER_TYPES,
     SORT_DIRECTIONS, OUTPUT_FORMATS,
     extract_app_id, get_game_name, search_games, get_review_count,
     estimate_time, get_steam_reviews, save_reviews, validate_per_page,
     get_latest_scrape_date, get_oldest_scrape_date,
-    get_system_proxy,
+    get_system_proxy, get_latest_github_release, compare_versions,
 )
 
 
@@ -342,6 +344,30 @@ class SteamReviewApp:
                 row=row, column=1, sticky=tk.W, pady=4)
         about_frame.columnconfigure(1, weight=1)
 
+        update_frame = ttk.LabelFrame(about_tab, text="版本更新", padding=12)
+        update_frame.pack(fill=tk.X, pady=(10, 0))
+        self.update_status = ttk.Label(
+            update_frame,
+            text="可检查 GitHub Releases 中的最新版本",
+            style='Surface.Muted.TLabel',
+        )
+        self.update_status.pack(anchor=tk.W, pady=(0, 10))
+        update_buttons = ttk.Frame(update_frame, style='Surface.TFrame')
+        update_buttons.pack(fill=tk.X)
+        self.check_update_btn = ttk.Button(
+            update_buttons,
+            text="检查更新",
+            command=self._check_for_updates,
+        )
+        self.check_update_btn.pack(side=tk.LEFT)
+        self.download_update_btn = ttk.Button(
+            update_buttons,
+            text="前往下载",
+            command=self._open_update_download,
+            style='Accent.TButton',
+        )
+        self.latest_release_url = GITHUB_RELEASES_URL
+
         btn_frame = ttk.Frame(main)
         btn_frame.pack(fill=tk.X, pady=(0, 8))
         self.start_btn = ttk.Button(btn_frame, text="▶  开始抓取", command=self._start_scrape,
@@ -372,6 +398,73 @@ class SteamReviewApp:
         self.log_text.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
         self.log_text.pack(fill=tk.BOTH, expand=True)
+
+    def _check_for_updates(self):
+        self.check_update_btn.configure(state=tk.DISABLED)
+        self.download_update_btn.pack_forget()
+        self.update_status.configure(
+            text="正在检查最新版本…",
+            style='Surface.Muted.TLabel',
+        )
+        proxy = self.proxy_entry.get().strip() or None
+        threading.Thread(
+            target=self._check_for_updates_thread,
+            args=(proxy,),
+            daemon=True,
+        ).start()
+
+    def _check_for_updates_thread(self, proxy):
+        try:
+            release = get_latest_github_release(proxy=proxy)
+        except requests.exceptions.Timeout:
+            error = "检查超时，请确认网络或代理设置后重试"
+            self.root.after(0, lambda: self._finish_update_check(error=error))
+        except requests.exceptions.RequestException as exc:
+            error = f"检查失败：{exc}"
+            self.root.after(0, lambda: self._finish_update_check(error=error))
+        except (TypeError, ValueError, KeyError):
+            error = "GitHub 返回了无法识别的版本信息"
+            self.root.after(0, lambda: self._finish_update_check(error=error))
+        else:
+            self.root.after(
+                0,
+                lambda: self._finish_update_check(release=release),
+            )
+
+    def _finish_update_check(self, release=None, error=None):
+        self.check_update_btn.configure(state=tk.NORMAL)
+        if error:
+            self.update_status.configure(
+                text=error,
+                style='Surface.Error.Status.TLabel',
+            )
+            return
+
+        latest_tag = release['tag_name']
+        comparison = compare_versions(latest_tag, APP_VERSION)
+        if comparison > 0:
+            self.latest_release_url = release['html_url']
+            self.update_status.configure(
+                text=f"发现新版本 {latest_tag}，当前版本为 v{APP_VERSION}",
+                style='Surface.Success.Status.TLabel',
+            )
+            self.download_update_btn.pack(side=tk.LEFT, padx=(8, 0))
+        elif comparison == 0:
+            self.update_status.configure(
+                text=f"当前已是最新版本 v{APP_VERSION}",
+                style='Surface.Success.Status.TLabel',
+            )
+        else:
+            self.update_status.configure(
+                text=(
+                    f"当前版本 v{APP_VERSION} 高于最新公开版本 {latest_tag}，"
+                    "无需更新"
+                ),
+                style='Surface.Muted.TLabel',
+            )
+
+    def _open_update_download(self):
+        webbrowser.open(self.latest_release_url)
 
     def _browse_batch_file(self):
         f = filedialog.askopenfilename(filetypes=[("文本文件", "*.txt"), ("所有文件", "*.*")])

@@ -102,43 +102,36 @@ jobs:
             }
           }
 
-      - name: Create release archive and checksums
+      - name: Prepare versioned release files and checksums
         id: package
         shell: pwsh
         env:
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
         run: |
-          $archiveName = "steam-review-scraper-$env:RELEASE_TAG-windows-x64.zip"
-          $archivePath = Join-Path "dist" $archiveName
-
-          Compress-Archive -Path @(
-            "dist\steam-review-scraper.exe",
-            "dist\steam-review-scraper-cli.exe",
-            "README.md",
-            "CHANGELOG.md",
-            "LICENSE"
-          ) -DestinationPath $archivePath
+          $guiPath = "dist/steam-review-scraper-$env:RELEASE_TAG.exe"
+          $cliPath = "dist/steam-review-scraper-cli-$env:RELEASE_TAG.exe"
+          Move-Item -LiteralPath "dist\steam-review-scraper.exe" -Destination $guiPath
+          Move-Item -LiteralPath "dist\steam-review-scraper-cli.exe" -Destination $cliPath
 
           Get-FileHash -Algorithm SHA256 @(
-            "dist\steam-review-scraper.exe",
-            "dist\steam-review-scraper-cli.exe",
-            $archivePath
+            $guiPath,
+            $cliPath
           ) |
             ForEach-Object {
               "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)"
             } |
             Set-Content -Encoding ascii "dist\SHA256SUMS.txt"
 
-          "archive=$archivePath" >> $env:GITHUB_OUTPUT
+          "gui=$guiPath" >> $env:GITHUB_OUTPUT
+          "cli=$cliPath" >> $env:GITHUB_OUTPUT
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: steam-review-scraper-${{ steps.release.outputs.tag }}-windows-x64
+          name: steam-review-scraper-${{ steps.release.outputs.tag }}
           path: |
-            dist/steam-review-scraper.exe
-            dist/steam-review-scraper-cli.exe
-            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.gui }}
+            ${{ steps.package.outputs.cli }}
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -147,9 +140,8 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: |
-            dist/steam-review-scraper.exe
-            dist/steam-review-scraper-cli.exe
-            ${{ steps.package.outputs.archive }}
+            ${{ steps.package.outputs.gui }}
+            ${{ steps.package.outputs.cli }}
             dist/SHA256SUMS.txt
 
       - name: Create release tag
@@ -168,13 +160,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag }}
-          ARCHIVE_PATH: ${{ steps.package.outputs.archive }}
+          GUI_PATH: ${{ steps.package.outputs.gui }}
+          CLI_PATH: ${{ steps.package.outputs.cli }}
         run: |
           gh release create $env:RELEASE_TAG `
-            "dist\steam-review-scraper.exe#GUI version" `
-            "dist\steam-review-scraper-cli.exe#CLI version" `
-            "$env:ARCHIVE_PATH#Windows x64 package" `
-            "dist\SHA256SUMS.txt#SHA-256 checksums" `
+            "$env:GUI_PATH" `
+            "$env:CLI_PATH" `
+            "dist\SHA256SUMS.txt" `
             --verify-tag `
             --generate-notes `
             --latest

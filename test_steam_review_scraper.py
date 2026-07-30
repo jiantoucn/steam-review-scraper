@@ -16,14 +16,17 @@ import requests
 from steam_review_scraper_version import __version__
 from steam_review_scraper_core import (
     clean_review_content,
+    compare_versions,
     estimate_time,
     extract_app_id,
     get_game_name,
+    get_latest_github_release,
     get_latest_scrape_date,
     get_oldest_scrape_date,
     get_steam_reviews,
     save_reviews,
     search_games,
+    parse_semantic_version,
     validate_per_page,
 )
 
@@ -66,6 +69,41 @@ def make_review(review_id, steam_id, timestamp, text="测试", **overrides):
 class CoreOfflineTests(unittest.TestCase):
     def test_version_is_semantic_version(self):
         self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+
+    def test_semantic_version_comparison(self):
+        self.assertEqual(parse_semantic_version("v1.0.1"), (1, 0, 1))
+        self.assertEqual(compare_versions("v1.0.1", "1.0.0"), 1)
+        self.assertEqual(compare_versions("1.0.0", "v1.0.0"), 0)
+        self.assertEqual(compare_versions("0.9.9", "1.0.0"), -1)
+        with self.assertRaises(ValueError):
+            parse_semantic_version("latest")
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_latest_github_release_metadata(self, mock_get):
+        mock_get.return_value = FakeResponse({
+            "tag_name": "v1.0.1",
+            "html_url": (
+                "https://github.com/jiantoucn/steam-review-scraper/"
+                "releases/tag/v1.0.1"
+            ),
+        })
+        release = get_latest_github_release(proxy="http://127.0.0.1:7890")
+        self.assertEqual(release["tag_name"], "v1.0.1")
+        self.assertTrue(release["html_url"].endswith("/v1.0.1"))
+        _, kwargs = mock_get.call_args
+        self.assertEqual(kwargs["timeout"], 10)
+        self.assertEqual(
+            kwargs["proxies"],
+            {
+                "http": "http://127.0.0.1:7890",
+                "https": "http://127.0.0.1:7890",
+            },
+        )
+        self.assertIn("User-Agent", kwargs["headers"])
+
+        mock_get.return_value = FakeResponse({"tag_name": "not-a-version"})
+        with self.assertRaises(ValueError):
+            get_latest_github_release()
 
     def test_extract_app_id(self):
         self.assertEqual(extract_app_id("730"), "730")

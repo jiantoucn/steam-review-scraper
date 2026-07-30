@@ -4,6 +4,17 @@ All notable changes to `steam-review-scraper` will be documented in this file.
 
 The project follows [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-07-30
+
+### Added
+
+- Added a manual update checker to the About tab. It compares the running version with the latest GitHub Release and shows a download button when a newer version is available.
+
+### Changed
+
+- Release executables now use clear versioned names: `steam-review-scraper-vX.Y.Z.exe` and `steam-review-scraper-cli-vX.Y.Z.exe`.
+- Removed the duplicate Windows x64 ZIP package and custom asset labels from GitHub Releases.
+
 ## [1.0.0] - 2026-07-30
 
 ### Added
@@ -25,4 +36,5 @@ The project follows [Semantic Versioning](https://semver.org/).
 - GitHub Actions for CI, scheduled network testing, tag-driven releases, SHA-256 checksums, and build provenance attestations.
 - One-click releases from the GitHub Actions page, including automatic version detection and tag creation.
 
+[1.0.1]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/jiantoucn/steam-review-scraper/releases/tag/v1.0.0

@@ -31,16 +31,16 @@ An unofficial Steam user review scraper with both GUI and CLI interfaces. It sup
 - 支持选择需要导出的字段
 - 自动导出 Excel、CSV 或 JSON
 - 提供实时日志、进度和最多 200 行的数据预览
+- 可在“关于”页检查 GitHub Releases 中的新版本并前往下载
 
 ### 下载
 
 普通用户建议从仓库的 [Releases](../../releases) 页面下载：
 
-当前稳定版本：`v1.0.0`
+当前版本：`v1.0.1`
 
-- `steam-review-scraper.exe`：图形界面版本
-- `steam-review-scraper-cli.exe`：命令行版本
-- `steam-review-scraper-vX.Y.Z-windows-x64.zip`：包含两个版本的完整压缩包
+- `steam-review-scraper-vX.Y.Z.exe`：图形界面版本
+- `steam-review-scraper-cli-vX.Y.Z.exe`：命令行版本
 - `SHA256SUMS.txt`：发布文件的 SHA-256 校验值
 
 ### 从源码运行
@@ -154,7 +154,7 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper-cli.spec
 
 - `CI`：每次推送到 `main` 或创建 Pull Request 时，在 Python 3.11、3.12 和 3.13 上运行离线测试。
 - `Steam network smoke test`：每周一运行一次，也可以在 Actions 页面手动运行。
-- `Build and publish release`：点击一次即可自动读取项目版本、创建标签、测试、构建两个 Windows 程序、生成 ZIP 和 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
+- `Build and publish release`：点击一次即可自动读取项目版本、创建标签、测试、构建两个 Windows 程序、添加版本号后缀、生成 SHA-256 校验值，并发布到 Releases；也兼容手动推送版本标签。
 
 推荐的一键发布方式：
 
@@ -205,16 +205,16 @@ CHANGELOG.md                    版本更新记录
 - Selectable export fields
 - Automatic Excel, CSV, and JSON export
 - Live logs, progress reporting, and a preview of up to 200 rows
+- Check GitHub Releases for updates from the About tab and open the download page
 
 ### Download
 
 Most users should download a prebuilt binary from [Releases](../../releases):
 
-Current stable version: `v1.0.0`
+Current version: `v1.0.1`
 
-- `steam-review-scraper.exe`: graphical interface
-- `steam-review-scraper-cli.exe`: command-line interface
-- `steam-review-scraper-vX.Y.Z-windows-x64.zip`: complete archive containing both versions
+- `steam-review-scraper-vX.Y.Z.exe`: graphical interface
+- `steam-review-scraper-cli-vX.Y.Z.exe`: command-line interface
 - `SHA256SUMS.txt`: SHA-256 checksums for the release files
 
 ### Run from source
@@ -328,7 +328,7 @@ The repository includes three GitHub Actions workflows:
 
 - `CI` runs the offline suite on Python 3.11, 3.12, and 3.13 for pushes to `main` and pull requests.
 - `Steam network smoke test` runs every Monday and can also be started manually.
-- `Build and publish release` is a one-click workflow that reads the project version, creates the tag, tests and builds both Windows applications, creates a ZIP archive and SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
+- `Build and publish release` is a one-click workflow that reads the project version, creates the tag, tests and builds both Windows applications, adds version suffixes, generates SHA-256 checksums, and publishes a Release. Pushing a version tag manually remains supported.
 
 Recommended one-click release:
 
