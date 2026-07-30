@@ -1,0 +1,76 @@
+# -*- mode: python ; coding: utf-8 -*-
+
+# pandas supports many optional ecosystems that this application never uses.
+# Keeping them out is the largest safe size reduction while retaining the
+# requests + CSV/JSON + openpyxl Excel paths used by steam_review_scraper_core.py.
+OPTIONAL_EXCLUDES = [
+    'IPython',
+    'PIL',
+    'PyQt5',
+    'PyQt6',
+    'PySide2',
+    'PySide6',
+    'bottleneck',
+    'bs4',
+    'cffi',
+    'cryptography',
+    'dask',
+    'distributed',
+    'fsspec',
+    'gcsfs',
+    'html5lib',
+    'hypothesis',
+    'jinja2',
+    'lxml',
+    'matplotlib',
+    'numba',
+    'numexpr',
+    'notebook',
+    'polars',
+    'pyarrow',
+    'pytest',
+    's3fs',
+    'scipy',
+    'setuptools',
+    'sqlalchemy',
+    'tables',
+    'torch',
+    'xarray',
+]
+
+a = Analysis(
+    ['steam_review_scraper_gui.py'],
+    pathex=[],
+    binaries=[],
+    datas=[],
+    hiddenimports=[],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=OPTIONAL_EXCLUDES,
+    noarchive=False,
+    optimize=2,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name='steam-review-scraper',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=['steam-review-scraper.ico'],
+)

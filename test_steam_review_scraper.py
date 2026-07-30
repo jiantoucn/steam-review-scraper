@@ -1,0 +1,263 @@
+"""steam-review-scraper 测试。
+
+默认全部离线运行；设置 RUN_STEAM_NETWORK_TESTS=1 可额外验证 Steam API 连通性。
+"""
+import json
+import os
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+import pandas as pd
+import requests
+
+from steam_review_scraper_core import (
+    clean_review_content,
+    estimate_time,
+    extract_app_id,
+    get_game_name,
+    get_latest_scrape_date,
+    get_oldest_scrape_date,
+    get_steam_reviews,
+    save_reviews,
+    search_games,
+)
+
+
+class FakeResponse:
+    def __init__(self, payload, status_code=200):
+        self.payload = payload
+        self.status_code = status_code
+        self.encoding = None
+
+    def json(self):
+        return self.payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"HTTP {self.status_code}")
+
+
+def make_review(review_id, steam_id, timestamp, text="测试", **overrides):
+    review = {
+        "recommendationid": str(review_id),
+        "author": {
+            "steamid": str(steam_id),
+            "playtime_forever": 125,
+            "playtime_last_two_weeks": 30,
+        },
+        "timestamp_created": timestamp,
+        "timestamp_updated": timestamp,
+        "voted_up": True,
+        "votes_up": 2,
+        "votes_funny": 1,
+        "review": text,
+        "language": "schinese",
+        "received_for_free": False,
+    }
+    review.update(overrides)
+    return review
+
+
+class CoreOfflineTests(unittest.TestCase):
+    def test_extract_app_id(self):
+        self.assertEqual(extract_app_id("730"), "730")
+        self.assertEqual(
+            extract_app_id(" HTTPS://STORE.STEAMPOWERED.COM/app/3669570/name/ "),
+            "3669570",
+        )
+        self.assertEqual(extract_app_id(None), "")
+        self.assertEqual(extract_app_id("游戏名"), "游戏名")
+
+    def test_estimate_time_and_invalid_inputs(self):
+        self.assertEqual(estimate_time(0, 100, 5, 3, 1), "未知")
+        self.assertEqual(estimate_time(10, 0, 5, 3, 1), "未知")
+        self.assertIn("秒", estimate_time(100, 100, 5, 999, 1))
+        self.assertIn("分钟", estimate_time(1000, 100, 5, 3, 2))
+
+    def test_clean_review_content_is_complete_and_non_mutating(self):
+        original = pd.DataFrame({"评测内容": ["a\x00\x01\x0bb\n\t", None]})
+        cleaned = clean_review_content(original)
+        self.assertEqual(cleaned.iloc[0, 0], "ab\n\t")
+        self.assertTrue(pd.isna(cleaned.iloc[1, 0]))
+        self.assertIn("\x00", original.iloc[0, 0])
+
+    def test_save_all_formats_and_reject_unknown(self):
+        frame = pd.DataFrame({
+            "作者ID": ["123"],
+            "发布日期": ["2024-01-02 03:04:05"],
+            "评测内容": ["测\x01试"],
+        })
+        with tempfile.TemporaryDirectory() as directory:
+            xlsx = os.path.join(directory, "reviews.xlsx")
+            csv = os.path.join(directory, "reviews.csv")
+            json_path = os.path.join(directory, "reviews.json")
+            save_reviews(frame, xlsx, "xlsx")
+            save_reviews(frame, csv, ".CSV")
+            save_reviews(frame, json_path, "json")
+            self.assertTrue(os.path.exists(xlsx))
+            with open(csv, "rb") as handle:
+                self.assertEqual(handle.read(3), b"\xef\xbb\xbf")
+            with open(json_path, encoding="utf-8") as handle:
+                self.assertEqual(json.load(handle)[0]["评测内容"], "测试")
+            with self.assertRaises(ValueError):
+                save_reviews(frame, os.path.join(directory, "bad.txt"), "txt")
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_lookup_helpers_validate_http_and_payload(self, mock_get):
+        mock_get.side_effect = [
+            FakeResponse({"730": {"success": True, "data": {"name": "CS2"}}}),
+            FakeResponse({"items": [{"id": 730, "name": "CS2"}]}),
+            FakeResponse({}, status_code=500),
+        ]
+        self.assertEqual(get_game_name("730"), "CS2")
+        self.assertEqual(search_games("CS2"), [("730", "CS2")])
+        self.assertIsNone(get_game_name("730"))
+        self.assertEqual(search_games("  "), [])
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_pagination_deduplicates_and_stops_without_extra_sleep(self, mock_get):
+        first = {
+            "success": 1,
+            "reviews": [
+                make_review(1, 11, 300),
+                make_review(2, 22, 200),
+            ],
+            "cursor": "page-2",
+        }
+        second = {
+            "success": 1,
+            "reviews": [
+                make_review(2, 22, 200),
+                make_review(3, 33, 100),
+            ],
+            "cursor": "page-3",
+        }
+        mock_get.side_effect = [FakeResponse(first), FakeResponse(second)]
+        progress = []
+        frame, cursor = get_steam_reviews(
+            "730",
+            max_reviews=3,
+            interval=0,
+            jitter=0,
+            progress_func=progress.append,
+        )
+        self.assertEqual(len(frame), 3)
+        self.assertEqual(frame["作者ID"].tolist(), ["11", "22", "33"])
+        self.assertEqual(cursor, "page-2")
+        self.assertEqual(progress, [2, 3])
+        self.assertEqual(mock_get.call_count, 2)
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_failed_page_does_not_poison_dedup_state(self, mock_get):
+        bad = make_review(2, 22, 200)
+        bad["author"]["playtime_forever"] = "invalid"
+        good_second = make_review(2, 22, 200)
+        payload_bad = {
+            "success": 1,
+            "reviews": [make_review(1, 11, 300), bad],
+            "cursor": "page-2",
+        }
+        payload_retry = {
+            "success": 1,
+            "reviews": [make_review(1, 11, 300), good_second],
+            "cursor": None,
+        }
+        mock_get.side_effect = [
+            FakeResponse(payload_bad),
+            FakeResponse(payload_retry),
+        ]
+        frame, _ = get_steam_reviews(
+            "730", interval=0, retry_interval=0, retry_count=1
+        )
+        self.assertEqual(frame["作者ID"].tolist(), ["11", "22"])
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_missing_optional_fields_do_not_retry_page(self, mock_get):
+        payload = {
+            "success": 1,
+            "reviews": [{
+                "recommendationid": "1",
+                "author": {},
+                "timestamp_created": None,
+                "review": "",
+            }],
+            "cursor": None,
+        }
+        mock_get.return_value = FakeResponse(payload)
+        frame, _ = get_steam_reviews("730", interval=0, retry_count=0)
+        self.assertEqual(len(frame), 1)
+        self.assertEqual(frame.iloc[0]["作者ID"], "")
+        self.assertEqual(frame.iloc[0]["评测内容"], "[无内容]")
+        self.assertTrue(pd.isna(frame.iloc[0]["发布日期"]))
+        self.assertEqual(mock_get.call_count, 1)
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_cutoff_excludes_old_rows(self, mock_get):
+        mock_get.return_value = FakeResponse({
+            "success": 1,
+            "reviews": [
+                make_review(1, 11, 300),
+                make_review(2, 22, 199),
+            ],
+            "cursor": "unused",
+        })
+        frame, _ = get_steam_reviews(
+            "730", interval=0, stop_before_timestamp=200
+        )
+        self.assertEqual(frame["作者ID"].tolist(), ["11"])
+
+    def test_retry_wait_is_interruptible(self):
+        stopped = threading.Event()
+
+        def timeout_then_cancel(*args, **kwargs):
+            threading.Timer(0.02, stopped.set).start()
+            raise requests.Timeout()
+
+        started = time.monotonic()
+        with patch("steam_review_scraper_core.requests.get", side_effect=timeout_then_cancel):
+            frame, _ = get_steam_reviews(
+                "730",
+                retry_count=3,
+                retry_interval=10,
+                stop_event=stopped,
+            )
+        self.assertTrue(frame.empty)
+        self.assertLess(time.monotonic() - started, 1)
+
+    def test_extreme_dates_ignore_invalid_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "dates.csv")
+            pd.DataFrame({
+                "发布日期": ["invalid", "2024-01-01", "2024-01-03"]
+            }).to_csv(path, index=False, encoding="utf_8_sig")
+            self.assertLess(
+                get_oldest_scrape_date(path),
+                get_latest_scrape_date(path),
+            )
+
+    def test_invalid_scrape_arguments(self):
+        with self.assertRaises(ValueError):
+            get_steam_reviews("not-an-id")
+        with self.assertRaises(ValueError):
+            get_steam_reviews("730", max_reviews=-1)
+
+
+@unittest.skipUnless(
+    os.environ.get("RUN_STEAM_NETWORK_TESTS") == "1",
+    "设置 RUN_STEAM_NETWORK_TESTS=1 才运行网络冒烟测试",
+)
+class SteamNetworkSmokeTests(unittest.TestCase):
+    def test_api_smoke(self):
+        self.assertIn("Counter", get_game_name("730") or "")
+        self.assertTrue(search_games("CS2"))
+        frame, _ = get_steam_reviews(
+            "730", max_reviews=1, language="schinese", interval=0
+        )
+        self.assertEqual(len(frame), 1)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
