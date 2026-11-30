@@ -40,6 +40,12 @@ CONFIG_FILE = 'steam-review-scraper-config.json'
 LEGACY_CONFIG_FILE = 'scraper_config.json'
 OUTPUT_PREFIX = 'steam-review-scraper'
 MAX_REVIEWS_PER_REQUEST = 100
+STEAM_REVIEWS_API = 'https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/'
+STEAM_REVIEW_FILTERS = {'all': 0, 'votes': 0, 'recent': 1, 'updated': 2, 'funny': 3}
+STEAM_REVIEW_TYPES = {'all': 0, 'positive': 1, 'negative': 2}
+STEAM_PURCHASE_TYPES = {'steam': 0, 'all': 1, 'non_steam': 2}
+SECONDS_PER_DAY = 86400
+LEGACY_ALL_TIME = 9223372036854775807
 GITHUB_REPOSITORY = 'jiantoucn/steam-review-scraper'
 GITHUB_RELEASES_URL = f'https://github.com/{GITHUB_REPOSITORY}/releases'
 GITHUB_LATEST_RELEASE_API = (
@@ -186,23 +192,76 @@ def search_games(query, proxy=None):
         return []
 
 
-def get_review_count(app_id, language='all', review_type='all', purchase_type='all', proxy=None):
+def _review_query(app_id, language, review_type, purchase_type, filter_type,
+                  day_range, per_page, cursor):
+    query = {
+        'appid': int(app_id),
+        'filter': STEAM_REVIEW_FILTERS[filter_type],
+        'languages': [language],
+        'review_type': STEAM_REVIEW_TYPES[review_type],
+        'purchase_type': STEAM_PURCHASE_TYPES[purchase_type],
+        'num_per_page': per_page,
+        'cursor': cursor,
+    }
+    if filter_type in ('all', 'votes'):
+        query['day_range'] = 0
+    if filter_type == 'votes':
+        query['use_review_quality'] = False
+
+    duration = int(day_range or 0)
+    if duration > 0 and duration != LEGACY_ALL_TIME:
+        # Older CLI callers supplied seconds as a string; the GUI supplies days.
+        seconds = duration * SECONDS_PER_DAY
+        if isinstance(day_range, str) and duration >= SECONDS_PER_DAY:
+            seconds = duration
+        end = int(time.time())
+        # Steam's day_range applies only to Helpful and can widen automatically.
+        query['date_range_start'] = max(0, end - seconds)
+        query['date_range_end'] = end
+    return query
+
+
+def _get_review_page(query, proxy, timeout, locale):
+    response = requests.get(
+        STEAM_REVIEWS_API,
+        params={'input_json': json.dumps(query)},
+        timeout=timeout,
+        proxies={'http': proxy, 'https': proxy} if proxy else None,
+        allow_redirects=False,
+    )
+    if response.status_code == 429:
+        raise requests.HTTPError(tr(locale, 'http_rate_limited'))
+    if response.status_code == 403:
+        raise requests.HTTPError(tr(locale, 'http_forbidden'))
+    if response.status_code != 200:
+        raise requests.HTTPError(f'HTTP {response.status_code}')
+
     try:
-        url = f"https://store.steampowered.com/appreviews/{app_id}?json=1"
-        params = {
-            'filter': 'recent', 'language': language,
-            'review_type': review_type, 'purchase_type': purchase_type,
-            'num_per_page': 1, 'cursor': '*'
-        }
-        proxies = {'http': proxy, 'https': proxy} if proxy else None
-        resp = requests.get(url, params=params, timeout=10, proxies=proxies)
-        resp.raise_for_status()
-        data = resp.json()
-        if data.get('success') == 1:
-            return data.get('query_summary', {}).get('total_reviews', 0)
-    except Exception:
-        pass
-    return 0
+        payload = response.json()
+    except ValueError as exc:
+        raise ValueError(tr(locale, 'review_api_invalid_json')) from exc
+
+    page = payload.get('response') if isinstance(payload, dict) else None
+    if not isinstance(page, dict) or not page or not isinstance(page.get('reviews', []), list):
+        raise ValueError(tr(locale, 'review_api_invalid_response'))
+    if page.get('cursor') is not None and not isinstance(page['cursor'], str):
+        raise ValueError(tr(locale, 'review_api_invalid_response'))
+    return page
+
+
+def get_review_count(app_id, language='all', review_type='all', purchase_type='all', proxy=None,
+                     *, filter_type='recent', day_range=None, locale=DEFAULT_LOCALE):
+    """Return the matching review count, or None if the estimate is unavailable."""
+    try:
+        query = _review_query(app_id, language, review_type, purchase_type, filter_type,
+                              day_range, 1, '*')
+        page = _get_review_page(query, proxy, timeout=10, locale=locale)
+        count = page.get('total_matching')
+        if isinstance(count, int) and count >= 0:
+            return count
+    except (requests.RequestException, ValueError, TypeError, KeyError):
+        return None
+    return None
 
 
 def validate_per_page(value, locale=DEFAULT_LOCALE):
@@ -270,18 +329,12 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
 
     internal_fields = list(set(selected_fields) | {'作者ID', '发布日期'})
 
-    url = f"https://store.steampowered.com/appreviews/{app_id}?json=1"
-    params = {
-        'filter': filter_type, 'language': language,
-        'day_range': day_range or '9223372036854775807',
-        'review_type': review_type, 'purchase_type': purchase_type,
-        'num_per_page': per_page, 'cursor': cursor_start
-    }
-
-    proxies = {'http': proxy, 'https': proxy} if proxy else None
+    query = _review_query(app_id, language, review_type, purchase_type, filter_type,
+                          day_range, per_page, cursor_start)
     reviews_data = []
     seen_reviews = set()
     cursor = cursor_start
+    seen_cursors = {cursor}
     consecutive_failures = 0
 
     def wait_or_stopped(seconds):
@@ -302,30 +355,10 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
             log(tr(locale, 'log_target_reached'))
             break
 
-        params['cursor'] = cursor
+        query['cursor'] = cursor
 
         try:
-            response = requests.get(url, params=params, timeout=15, proxies=proxies)
-            response.encoding = 'utf-8'
-
-            if response.status_code == 429:
-                raise Exception(tr(locale, 'http_rate_limited'))
-            if response.status_code == 403:
-                raise Exception(tr(locale, 'http_forbidden'))
-            if response.status_code != 200:
-                raise Exception(f"HTTP {response.status_code}")
-
-            data = response.json()
-
-            if data.get('success') != 1:
-                log(tr(
-                    locale,
-                    'log_api_failed',
-                    error=data.get('error', tr(locale, 'unknown_error')),
-                ))
-                break
-
-            consecutive_failures = 0
+            data = _get_review_page(query, proxy, timeout=15, locale=locale)
             reviews = data.get('reviews', [])
 
             if not reviews:
@@ -387,11 +420,12 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
             # 一页解析完成后再提交，避免解析异常后重试造成半页重复。
             reviews_data.extend(page_data)
             seen_reviews.update(page_seen)
+            consecutive_failures = 0
 
             if progress_func:
                 progress_func(len(reviews_data))
 
-            if reached_cutoff:
+            if reached_cutoff and filter_type == 'recent':
                 log(tr(locale, 'log_cutoff_reached'))
                 break
 
@@ -411,9 +445,10 @@ def get_steam_reviews(app_id, max_reviews=None, language='all',
                 break
 
             new_cursor = data.get('cursor')
-            if not new_cursor or new_cursor == cursor:
+            if not new_cursor or new_cursor in seen_cursors:
                 log(tr(locale, 'log_cursor_unchanged'))
                 break
+            seen_cursors.add(new_cursor)
             cursor = new_cursor
 
             sleep_time = max(0.0, interval + random.uniform(-jitter, jitter))
@@ -731,7 +766,7 @@ def run_cli(argv=None):
         per_page = validate_per_page(args.per_page, locale=locale)
     except ValueError as exc:
         parser.error(str(exc))
-    day_range = str(args.day_range * 86400) if args.day_range else None
+    day_range = args.day_range
 
     def log(msg):
         if not args.quiet:

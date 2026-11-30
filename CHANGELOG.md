@@ -8,6 +8,26 @@ All notable changes to `steam-review-scraper` are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.2] - 2026-11-30
+
+### 中文
+
+#### 修复
+
+- 评测计数和分页抓取迁移到 Steamworks 的 GetAppReviews 接口，公开评测可免 API Key 抓取。
+- 数量估算使用当前评测筛选条件，并区分查询失败与零条评测。
+- 日期范围适用于所有抓取排序。原「按点赞数」选项使用 Steam 的加权有用度排序，界面名称同步调整。
+- 旧配置中的无效单次请求数量会恢复为 100 条。
+
+### English
+
+#### Fixed
+
+- Migrated review counts and pagination to the Steamworks GetAppReviews API, which supports public reviews without an API key.
+- Review estimates respect the active filters and report lookup failures as unavailable.
+- Date ranges apply to all scrape sort modes. The former Helpful Votes option now uses Steam's weighted helpfulness sort and is labeled accordingly.
+- Invalid saved page sizes reset to the default of 100 reviews.
+
 ## [1.1.1] - 2026-07-30
 
 ### 中文

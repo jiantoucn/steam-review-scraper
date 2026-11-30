@@ -26,6 +26,7 @@ from steam_review_scraper_core import (
     get_latest_github_release,
     get_latest_scrape_date,
     get_oldest_scrape_date,
+    get_review_count,
     get_steam_reviews,
     save_reviews,
     search_games,
@@ -57,6 +58,10 @@ class FakeResponse:
     def raise_for_status(self):
         if self.status_code >= 400:
             raise requests.HTTPError(f"HTTP {self.status_code}")
+
+
+def steam_review_page(page):
+    return FakeResponse({"response": page})
 
 
 def make_review(review_id, steam_id, timestamp, text="测试", **overrides):
@@ -135,8 +140,7 @@ class CoreOfflineTests(unittest.TestCase):
 
     @patch("steam_review_scraper_core.requests.get")
     def test_english_scraper_log_messages(self, mock_get):
-        mock_get.return_value = FakeResponse({
-            "success": 1,
+        mock_get.return_value = steam_review_page({
             "reviews": [],
             "cursor": None,
         })
@@ -250,24 +254,60 @@ class CoreOfflineTests(unittest.TestCase):
         self.assertEqual(search_games("  "), [])
 
     @patch("steam_review_scraper_core.requests.get")
+    def test_review_count_uses_matching_total_and_distinguishes_failure(self, mock_get):
+        mock_get.side_effect = [
+            steam_review_page({"total_matching": 4, "query_summary": {"total_reviews": 53}}),
+            steam_review_page({"total_matching": 0}),
+            FakeResponse({}, status_code=500),
+        ]
+        now = 1796000000
+        with patch("steam_review_scraper_core.time.time", return_value=now):
+            count = get_review_count(
+                "4703050", language="japanese", review_type="negative",
+                purchase_type="non_steam", filter_type="updated", day_range=7,
+            )
+        self.assertEqual(count, 4)
+        request = mock_get.call_args
+        self.assertEqual(request.args[0], "https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/")
+        self.assertEqual(json.loads(request.kwargs["params"]["input_json"]), {
+            "appid": 4703050, "languages": ["japanese"], "review_type": 2,
+            "purchase_type": 2, "filter": 2, "date_range_start": now - 7 * 86400,
+            "date_range_end": now, "num_per_page": 1, "cursor": "*",
+        })
+        self.assertEqual(get_review_count("4703050"), 0)
+        self.assertIsNone(get_review_count("4703050"))
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_http_200_html_reports_a_review_api_error(self, mock_get):
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b"<html>Steam</html>"
+        mock_get.return_value = response
+        logs = []
+        frame, _ = get_steam_reviews(
+            "730", retry_count=0, log_func=logs.append, locale="en",
+        )
+        self.assertTrue(frame.empty)
+        self.assertTrue(any("non-JSON content (HTTP 200)" in line for line in logs))
+        self.assertFalse(any("No more reviews" in line for line in logs))
+
+    @patch("steam_review_scraper_core.requests.get")
     def test_pagination_deduplicates_and_stops_without_extra_sleep(self, mock_get):
         first = {
-            "success": 1,
             "reviews": [
                 make_review(1, 11, 300),
                 make_review(2, 22, 200),
             ],
-            "cursor": "page-2",
+            "cursor": "page+2/=",
         }
         second = {
-            "success": 1,
             "reviews": [
                 make_review(2, 22, 200),
                 make_review(3, 33, 100),
             ],
             "cursor": "page-3",
         }
-        mock_get.side_effect = [FakeResponse(first), FakeResponse(second)]
+        mock_get.side_effect = [steam_review_page(first), steam_review_page(second)]
         progress = []
         frame, cursor = get_steam_reviews(
             "730",
@@ -278,9 +318,13 @@ class CoreOfflineTests(unittest.TestCase):
         )
         self.assertEqual(len(frame), 3)
         self.assertEqual(frame["作者ID"].tolist(), ["11", "22", "33"])
-        self.assertEqual(cursor, "page-2")
+        self.assertEqual(cursor, "page+2/=")
         self.assertEqual(progress, [2, 3])
         self.assertEqual(mock_get.call_count, 2)
+        queries = [json.loads(call.kwargs["params"]["input_json"]) for call in mock_get.call_args_list]
+        self.assertEqual([query["cursor"] for query in queries], ["*", "page+2/="])
+        self.assertEqual(queries[0]["languages"], ["all"])
+        self.assertEqual(queries[0]["purchase_type"], 1)
 
     @patch("steam_review_scraper_core.requests.get")
     def test_failed_page_does_not_poison_dedup_state(self, mock_get):
@@ -288,18 +332,16 @@ class CoreOfflineTests(unittest.TestCase):
         bad["author"]["playtime_forever"] = "invalid"
         good_second = make_review(2, 22, 200)
         payload_bad = {
-            "success": 1,
             "reviews": [make_review(1, 11, 300), bad],
             "cursor": "page-2",
         }
         payload_retry = {
-            "success": 1,
             "reviews": [make_review(1, 11, 300), good_second],
             "cursor": None,
         }
         mock_get.side_effect = [
-            FakeResponse(payload_bad),
-            FakeResponse(payload_retry),
+            steam_review_page(payload_bad),
+            steam_review_page(payload_retry),
         ]
         frame, _ = get_steam_reviews(
             "730", interval=0, retry_interval=0, retry_count=1
@@ -309,7 +351,6 @@ class CoreOfflineTests(unittest.TestCase):
     @patch("steam_review_scraper_core.requests.get")
     def test_missing_optional_fields_do_not_retry_page(self, mock_get):
         payload = {
-            "success": 1,
             "reviews": [{
                 "recommendationid": "1",
                 "author": {},
@@ -318,7 +359,7 @@ class CoreOfflineTests(unittest.TestCase):
             }],
             "cursor": None,
         }
-        mock_get.return_value = FakeResponse(payload)
+        mock_get.return_value = steam_review_page(payload)
         frame, _ = get_steam_reviews("730", interval=0, retry_count=0)
         self.assertEqual(len(frame), 1)
         self.assertEqual(frame.iloc[0]["作者ID"], "")
@@ -328,8 +369,7 @@ class CoreOfflineTests(unittest.TestCase):
 
     @patch("steam_review_scraper_core.requests.get")
     def test_cutoff_excludes_old_rows(self, mock_get):
-        mock_get.return_value = FakeResponse({
-            "success": 1,
+        mock_get.return_value = steam_review_page({
             "reviews": [
                 make_review(1, 11, 300),
                 make_review(2, 22, 199),
@@ -340,6 +380,17 @@ class CoreOfflineTests(unittest.TestCase):
             "730", interval=0, stop_before_timestamp=200
         )
         self.assertEqual(frame["作者ID"].tolist(), ["11"])
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_cutoff_does_not_stop_non_chronological_pagination(self, mock_get):
+        mock_get.side_effect = [
+            steam_review_page({"reviews": [make_review(1, 11, 199)], "cursor": "next"}),
+            steam_review_page({"reviews": [make_review(2, 22, 300)]}),
+        ]
+        frame, _ = get_steam_reviews(
+            "730", filter_type="updated", interval=0, stop_before_timestamp=200,
+        )
+        self.assertEqual(frame["作者ID"].tolist(), ["22"])
 
     def test_retry_wait_is_interruptible(self):
         stopped = threading.Event()
@@ -385,6 +436,7 @@ class SteamNetworkSmokeTests(unittest.TestCase):
     def test_api_smoke(self):
         self.assertIn("Counter", get_game_name("730") or "")
         self.assertTrue(search_games("CS2"))
+        self.assertGreater(get_review_count("730", language="schinese") or 0, 0)
         frame, _ = get_steam_reviews(
             "730", max_reviews=1, language="schinese", interval=0
         )

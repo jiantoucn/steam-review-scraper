@@ -94,6 +94,8 @@ class SteamReviewApp:
         return enum_labels(group, self.ui_language)[key]
 
     def _enum_key(self, group, value, default):
+        if group == 'filter_types' and value in ('按点赞数', 'Helpful votes'):
+            return 'votes'
         for locale in SUPPORTED_LOCALES:
             for key, label in enum_labels(group, locale).items():
                 if value == label:
@@ -781,11 +783,19 @@ class SteamReviewApp:
         except ValueError:
             interval = 5.0
         selected_langs = self._get_selected_langs()
+        review_filters = {
+            'review_type': self._get_review_type_key(),
+            'purchase_type': self._get_purchase_type_key(),
+            'filter_type': self._get_filter_type_key(),
+            'day_range': self._get_day_range(),
+        }
 
         threading.Thread(target=self._lookup_game_thread, args=(
-            app_id, proxy, per_page, interval, selected_langs), daemon=True).start()
+            app_id, proxy, per_page, interval, selected_langs, review_filters),
+            daemon=True).start()
 
-    def _lookup_game_thread(self, app_id, proxy, per_page, interval, selected_langs):
+    def _lookup_game_thread(self, app_id, proxy, per_page, interval, selected_langs,
+                            review_filters):
         name = get_game_name(app_id, proxy)
         if not name:
             self.root.after(
@@ -794,54 +804,32 @@ class SteamReviewApp:
             )
             return
 
-        if selected_langs == ['all']:
-            count = get_review_count(app_id, proxy=proxy)
-            est = estimate_time(
-                count, per_page, interval, 0, 1,
-                locale=self.ui_language,
+        total = 0
+        total_pages = 0
+        display = f"✓ {name}"
+        for lang in selected_langs:
+            count = get_review_count(
+                app_id, language=lang, proxy=proxy, locale=self.ui_language,
+                **review_filters,
             )
-            if count > 0:
+            if count is None:
                 display = self._t(
-                    f"✓ {name}  |  {count:,} 条  |  {est}",
-                    f"✓ {name}  |  {count:,} reviews  |  {est}",
+                    f"✓ {name}  |  评测数量查询失败",
+                    f"✓ {name}  |  Could not retrieve the review count",
                 )
-            else:
-                display = f"✓ {name}"
+                break
+            total += count
+            total_pages += -(-count // per_page)
         else:
-            total = 0
-            total_pages = 0
-            lang_count = len(selected_langs)
-            for lang in selected_langs:
-                c = get_review_count(app_id, language=lang, proxy=proxy)
-                total += c
-                total_pages += -(-c // per_page)
-
-            total_seconds = total_pages * interval
-            if total_seconds < 60:
-                est = self._t(
-                    f"约 {int(total_seconds)} 秒",
-                    f"About {int(total_seconds)} seconds",
+            display = self._t(f"✓ {name}  |  {total:,} 条", f"✓ {name}  |  {total:,} reviews")
+            if selected_langs != ['all'] and total > 0:
+                display += self._t(
+                    f"（{len(selected_langs)} 种语言）",
+                    f" ({len(selected_langs)} languages)",
                 )
-            elif total_seconds < 3600:
-                est = self._t(
-                    f"约 {int(total_seconds // 60)} 分钟",
-                    f"About {int(total_seconds // 60)} minutes",
-                )
-            else:
-                h = int(total_seconds // 3600)
-                m = int((total_seconds % 3600) // 60)
-                est = self._t(
-                    f"约 {h} 小时 {m} 分钟",
-                    f"About {h} hours {m} minutes",
-                )
-
             if total > 0:
-                display = self._t(
-                    f"✓ {name}  |  {total:,} 条 ({lang_count}种语言)  |  {est}",
-                    f"✓ {name}  |  {total:,} reviews ({lang_count} languages)  |  {est}",
-                )
-            else:
-                display = f"✓ {name}"
+                est = estimate_time(total_pages, 1, interval, 0, 1, locale=self.ui_language)
+                display = f"{display}  |  {est}"
 
         self.root.after(0, lambda: self.game_name_var.set(display))
 
@@ -1141,13 +1129,22 @@ class SteamReviewApp:
                 f"[Language {i+1}/{total_langs}] {lang_name}",
             ))
 
-            total_expected = get_review_count(app_id, language=lang, proxy=proxy)
-            if limit and limit < total_expected:
-                total_expected = limit
-            self._log(self._t(
-                f"[语言 {i+1}/{total_langs}] {lang_name}: 预计 {total_expected:,} 条",
-                f"[Language {i+1}/{total_langs}] {lang_name}: about {total_expected:,} reviews",
-            ))
+            total_expected = get_review_count(
+                app_id, language=lang, review_type=rt, purchase_type=pt,
+                filter_type=ft, day_range=dr, proxy=proxy, locale=self.ui_language,
+            )
+            if total_expected is None:
+                self._log(self._t(
+                    "[警告] 无法获取评测数量，继续抓取",
+                    "[Warning] Could not retrieve the review count; continuing the scrape.",
+                ))
+            else:
+                if limit:
+                    total_expected = min(limit, total_expected)
+                self._log(self._t(
+                    f"[语言 {i+1}/{total_langs}] {lang_name}: 预计 {total_expected:,} 条",
+                    f"[Language {i+1}/{total_langs}] {lang_name}: about {total_expected:,} reviews",
+                ))
 
             def lang_progress(count, te=total_expected):
                 if te and te > 0:
@@ -1439,7 +1436,11 @@ class SteamReviewApp:
             if config.get('limit'):
                 self.limit_entry.delete(0, tk.END)
                 self.limit_entry.insert(0, config['limit'])
-            if config.get('per_page'): self.per_page_var.set(config['per_page'])
+            try:
+                per_page = validate_per_page(config.get('per_page'), locale=self.ui_language)
+            except ValueError:
+                per_page = MAX_REVIEWS_PER_REQUEST
+            self.per_page_var.set(str(per_page))
             if config.get('interval'): self.interval_var.set(config['interval'])
             if config.get('jitter'): self.jitter_var.set(config['jitter'])
             if config.get('retry_count'): self.retry_count_var.set(config['retry_count'])
