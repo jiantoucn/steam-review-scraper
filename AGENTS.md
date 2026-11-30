@@ -1,16 +1,17 @@
 # AGENTS.md
 
-## Current handoff (2026-07-30)
+## Current handoff (2026-11-30)
 
 The project has been renamed and standardized as `steam-review-scraper`.
 
-- Current version: `1.1.1` (release tag `v1.1.1`)
+- Source version: `1.1.3`. Latest published release: `v1.1.2`.
 - Version source: `steam_review_scraper_version.py`
 - Changelog: `CHANGELOG.md`
 - Public/product name: `steam-review-scraper`
 - Python modules use underscores because Python import names cannot contain hyphens:
   - `steam_review_scraper_core.py`
   - `steam_review_scraper_gui.py`
+  - `steam_review_scraper_cli.py`
 - Tests: `test_steam_review_scraper.py`
 - PyInstaller specs:
   - `steam-review-scraper.spec`
@@ -28,10 +29,9 @@ The project has been renamed and standardized as `steam-review-scraper`.
 
 Latest verification:
 
-- `python test_steam_review_scraper.py`: 19 offline tests passed; 1 optional Steam network smoke test skipped by default.
-- The renamed PyInstaller GUI build succeeded.
-- The packaged GUI launched with the window title `steam-review-scraper`.
-- GitHub Actions now provide CI, scheduled Steam network testing, and one-click releases from `main`.
+- The offline suite covers Steamworks request parameters, review counts and pagination, CLI compatibility, and export.
+- The Windows GUI title includes the version. The source CLI reports it with `--version`.
+- GitHub Actions provide CI, scheduled Steam network testing, and one-click releases from `main`.
 
 GitHub release setup:
 
@@ -39,16 +39,18 @@ GitHub release setup:
 2. The preferred release path is **Actions → Build and publish release → Run workflow**, with `main` selected.
 3. The release workflow reads `steam_review_scraper_version.py`, validates the version, extracts the matching bilingual section from `CHANGELOG.md`, runs tests, builds the Windows GUI executable, renames it with the `v{version}` suffix, generates SHA-256 checksums, creates the matching tag, attests the artifacts, and publishes the GitHub Release with the changelog section as its description.
 4. Release assets contain the versioned GUI executable and `SHA256SUMS.txt`; do not recreate a CLI asset, duplicate Windows x64 ZIP, or custom labels that hide filenames.
-5. Directly pushing a matching version tag such as `v1.1.1` remains supported.
+5. Directly pushing the matching `v{version}` tag remains supported.
 6. Never reuse, move, or overwrite an existing release tag. Increase the project version and update `CHANGELOG.md` before the next release.
 7. Do not commit `build/`, `dist/`, `reviews/`, `__pycache__/`, `.claude/`, or `steam-review-scraper-config.json`.
 
 ## Project overview
 
-`steam-review-scraper` is a Python Steam review scraper with a GUI interface:
-- `steam_review_scraper_gui.py` — GUI version with tkinter
+`steam-review-scraper` is a Python Steam review scraper with two entry points.
 
-The GUI shares `steam_review_scraper_core.py` as the single source of truth for API/processing logic. The legacy CLI source remains for compatibility but is no longer packaged or released.
+- `steam_review_scraper_gui.py` — GUI version with tkinter
+- `steam_review_scraper_cli.py` — non-interactive CLI for use from source
+
+Both entry points share `steam_review_scraper_core.py` for API calls, processing, and export. GitHub Releases ship the Windows GUI build and its checksum.
 
 ## Running
 
@@ -56,14 +58,17 @@ The GUI shares `steam_review_scraper_core.py` as the single source of truth for 
 # GUI version
 python steam_review_scraper_gui.py
 
+# CLI from source
+python steam_review_scraper_cli.py --help
+python steam_review_scraper_cli.py --app-id 730 --max-reviews 10 --output cs2-reviews.csv
 ```
 
 ## Dependencies
 
-`requests`, `pandas`, `openpyxl` (Excel support). Install via:
+`requirements.txt` pins the runtime dependencies `requests`, `pandas`, and `openpyxl`.
 
 ```bash
-pip install requests pandas openpyxl
+python -m pip install -r requirements.txt
 ```
 
 ## Architecture
@@ -75,7 +80,7 @@ pip install requests pandas openpyxl
 | `get_steam_reviews()` | Core scraper - handles pagination, retry, progress callbacks |
 | `get_game_name()` | Lookup game name by App ID via Steam API |
 | `search_games()` | Fuzzy search games by name via Steam storesearch API |
-| `get_review_count()` | Get total review count for a game |
+| `get_review_count()` | Get the count matching the filters, or `None` when the estimate is unavailable |
 | `estimate_time()` | Calculate estimated scrape time based on settings |
 | `save_reviews()` | Export to Excel/CSV/JSON with proper encoding |
 | `clean_review_content()` | Strip null bytes and control characters from review text |
@@ -108,19 +113,29 @@ SteamReviewApp
 
 ## API Details
 
-### Review API
+### Reviews and counts
+
+Use the [Steamworks GetAppReviews endpoint](https://partner.steamgames.com/doc/webapi/IUserReviewsService#GetAppReviews). Public requests work without an API key. Send a JSON object in the `input_json` query parameter of the GET request.
+
+```text
+https://api.steampowered.com/IUserReviewsService/GetAppReviews/v1/
 ```
-GET https://store.steampowered.com/appreviews/{app_id}?json=1
-Parameters:
-  - filter: recent|updated|all|funny|votes
-  - language: schinese|english|...|all
-  - review_type: all|positive|negative
-  - purchase_type: all|steam|non_steam
-  - num_per_page: 1-100 (hard limit)
-  - day_range: seconds (9223372036854775807 = all time)
-  - cursor: '*' for first page, use returned cursor for next
-Response: { success: 1, reviews: [...], query_summary: { total_reviews: N } }
+
+```json
+{"appid":730,"filter":1,"languages":["all"],"review_type":0,"purchase_type":1,"num_per_page":100,"cursor":"*"}
 ```
+
+| Parameter | Mapping in this project |
+|-----------|-------------------------|
+| `filter` | `recent` → 1, `updated` → 2, `all` → 0, `funny` → 3. `votes` uses 0 with `use_review_quality: false`. |
+| `languages` | `["all"]` or a list containing a Steam language code. |
+| `review_type` | `all` → 0, `positive` → 1, `negative` → 2. |
+| `purchase_type` | `steam` → 0, `all` → 1, `non_steam` → 2. |
+| `num_per_page` | 1–100. Count requests use 1. |
+| `cursor` | Start with `*` and resend the returned `response.cursor` for each subsequent page. |
+| `date_range_start`, `date_range_end` | Unix timestamps in seconds. The GUI and CLI accept days and the core converts the value to a publication-date window. |
+
+Read reviews from `response.reviews` and filtered totals from `response.total_matching`. A valid zero count is `0`. A failed count lookup returns `None`, and the GUI can continue scraping. The scraper handles HTTP errors, including anonymous rate limiting (429), and can retry failed requests.
 
 ### Game Name API
 ```
@@ -134,17 +149,10 @@ GET https://store.steampowered.com/api/storesearch/?term={query}&l=schinese&cc=C
 Response: { total: N, items: [{ id: 526870, name: "幸福工厂" }, ...] }
 ```
 
-### Review Count API
-```
-GET https://store.steampowered.com/appreviews/{app_id}?json=1
-Parameters: same as review API but num_per_page=1
-Response: query_summary.total_reviews = total count
-```
-
 ## GUI version features
 
 - Simplified Chinese and English display languages with in-app switching
-- Proxy support (HTTP/HTTPS and SOCKS5): auto-detect Windows system proxy or manual input
+- HTTP/HTTPS proxy support with Windows system proxy detection and manual input
 - Language multi-select: all 30+ Steam languages, with quick-select buttons (全选/全不选/常用)
 - "所有语言" checkbox: disables individual language checkboxes, uses API's native all-languages mode
 - Review type (positive/negative/all), purchase type, filter type, sort direction, day range
@@ -161,19 +169,20 @@ Response: query_summary.total_reviews = total count
 - Preview window for scraped data (up to 200 rows)
 - Stop button to cancel mid-scrape
 
-## Config File Format (steam-review-scraper-config.json)
+## GUI Config File Format (steam-review-scraper-config.json)
 
 ```json
 {
+  "ui_language": "zh-CN",
   "proxy": "http://127.0.0.1:7890",
   "all_languages": false,
   "languages": ["schinese", "english"],
-  "review_type": "全部",
-  "purchase_type": "全部",
-  "filter_type": "按发布时间",
-  "sort_direction": "从最新开始",
-  "day_range": "全部",
-  "format": "Excel (.xlsx)",
+  "review_type_key": "all",
+  "purchase_type_key": "all",
+  "filter_type_key": "recent",
+  "sort_direction_key": "desc",
+  "day_range_days": null,
+  "format_key": "xlsx",
   "save_dir": "C:\\Users\\...",
   "limit": "0",
   "per_page": "100",
@@ -182,19 +191,22 @@ Response: query_summary.total_reviews = total count
   "retry_count": "3",
   "retry_interval": "60",
   "batch_file": "",
-  "selected_fields": ["作者ID", "评测内容", "好评/差评"]
+  "selected_fields": ["作者ID", "评测内容", "好评/差评"],
+  "incremental": false,
+  "resume": false
 }
 ```
+
+For the source CLI, prefer command-line flags for filters and pacing. Its optional `--config` also reads `proxy`, `selected_fields`, and the legacy display-label fields `review_type`, `purchase_type`, `filter_type`, and `sort_direction`.
 
 ## Gotchas
 
 - `num_per_page` API hard limit is 100 — GUI Spinbox allows up to 100
 - Estimated time for multi-language: queries each language's review count separately, sums pages
-- "所有语言" mode: single API call, estimated time uses total_reviews directly (no multiplication)
-- Large scrapes (1000+ reviews) will take 15+ minutes due to rate limiting
+- "所有语言" mode uses `languages: ["all"]` and one count request.
+- Large scrapes take longer depending on the request interval, retries, and Steam's rate limit.
 - CSV uses `utf_8_sig` encoding (BOM) to ensure Chinese characters display correctly in Excel
-- Console version uses `input()` — cannot be run non-interactively without modification
-- Multi-language scraping: API only accepts single language per request; GUI loops through selected languages and merges results
+- CLI flags support unattended use. In the GUI, multiple selected languages are fetched one at a time and merged for export.
 - Default request settings: interval=5s, jitter=3s, retry_count=3, retry_interval=60s
 - Game search API returns Chinese game names by default (l=schinese, cc=CN)
 - Internal fields (`作者ID`, `发布日期`) are always included for dedup even if user deselects them
@@ -204,12 +216,12 @@ Response: query_summary.total_reviews = total count
 ```python
 # Exception hierarchy in get_steam_reviews():
 requests.exceptions.Timeout → log + retry
-requests.exceptions.ConnectionError → log + retry
 requests.exceptions.ProxyError → log + retry
+requests.exceptions.ConnectionError → log + retry
 Exception (generic) → log + retry
 
 # Each tracks consecutive_failures counter
-# Resets to 0 on successful response
+# Resets to 0 after successful page processing
 # Stops after exceeding retry_count
 ```
 
@@ -245,6 +257,7 @@ Exception (generic) → log + retry
 ```
 steam_review_scraper_core.py   # 核心模块（共享逻辑）
 steam_review_scraper_gui.py    # GUI 版本（界面）
+steam_review_scraper_cli.py    # CLI 源码入口
 steam_review_scraper_version.py # 版本号唯一来源
 CHANGELOG.md               # 版本更新记录
 steam-review-scraper.png       # 项目图标源文件和 tkinter 窗口图标
@@ -257,9 +270,9 @@ build/                    # PyInstaller 构建缓存
 ## Common Development Tasks
 
 ### Add new output column
-1. Add field name to `all_fields` list in `_build_ui()` (line ~515)
-2. Add extraction logic in `get_steam_reviews()` (line ~238-265)
-3. Add to `selected_fields` default list
+1. Add the canonical field name to `ALL_FIELDS` and localized labels to `FIELD_LABELS`.
+2. Add extraction logic in `get_steam_reviews()`.
+3. Add the GUI field to the appropriate selection group in `_build_ui()`.
 
 ### Add new API endpoint
 1. Create function at module level (e.g., `def get_new_data(...)`)
@@ -267,9 +280,9 @@ build/                    # PyInstaller 构建缓存
 3. Add GUI button/callback in `_build_ui()` and corresponding method
 
 ### Add new filter option
-1. Add to constants dict (e.g., `FILTER_TYPES`, `REVIEW_TYPES`)
-2. Add Combobox in `_build_ui()`
-3. Add `_get_*_key()` method to convert display name to API value
+1. Define a stable key and labels in `steam_review_scraper_i18n.py`.
+2. Map the key to Steamworks parameters in `_review_query()`.
+3. Update the applicable CLI argument choices and preserve legacy config labels.
 
 ## Testing
 
@@ -288,10 +301,10 @@ python test_steam_review_scraper.py
 | `save_reviews` | Excel/CSV/JSON 三种格式保存 |
 | `get_game_name` | 有效 ID 查询、无效 ID 返回 None |
 | `search_games` | 游戏名搜索、无结果返回空列表 |
-| `get_review_count` | 评测数量查询 |
-| `get_steam_reviews` | 核心抓取、字段选择 |
+| `get_review_count` | 筛选后的总数、零条评测和查询失败 |
+| `get_steam_reviews` | 页游标、去重、日期范围、重试和字段选择 |
+| CLI | 参数、旧排序配置、分页及导出 |
 
 ### 测试注意事项
-- 测试使用 App ID 730 (CS2) 验证 API 连通性
-- 每次测试约需 30 秒（API 间隔）
+- 默认运行离线测试。设置 `RUN_STEAM_NETWORK_TESTS=1` 可用 App ID 730（CS2）验证 API 连通性。
 - 测试失败时会返回 exit code 1，可用于 CI 脚本

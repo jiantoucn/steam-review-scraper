@@ -5,6 +5,7 @@
 import json
 import io
 import os
+import runpy
 import string
 import tempfile
 import threading
@@ -151,6 +152,36 @@ class CoreOfflineTests(unittest.TestCase):
         self.assertTrue(frame.empty)
         self.assertTrue(messages[0].startswith("[Start]"))
         self.assertIn("No more reviews", messages[-1])
+
+    @patch("steam_review_scraper_core.requests.get")
+    def test_cli_legacy_filter_config_paginates_and_exports(self, mock_get):
+        mock_get.side_effect = [
+            steam_review_page({"reviews": [make_review(1, 11, 300)], "cursor": "next"}),
+            steam_review_page({"reviews": [make_review(2, 22, 200)]}),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            config = os.path.join(directory, "old-config.json")
+            output = os.path.join(directory, "reviews.csv")
+            entry = os.path.join(os.path.dirname(__file__), "steam_review_scraper_cli.py")
+            with open(config, "w", encoding="utf-8") as handle:
+                json.dump({"filter_type": "按点赞数"}, handle)
+            argv = [
+                entry, "--app-id", "4703050", "--config", config, "--output", output,
+                "--max-reviews", "2", "--per-page", "1", "--day-range", "7",
+                "--interval", "0", "--jitter", "0", "--quiet",
+            ]
+            with patch("sys.argv", argv), patch("steam_review_scraper_core.signal.signal"):
+                with redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+                    runpy.run_path(entry, run_name="__main__")
+            self.assertEqual(result.exception.code, 0)
+            self.assertEqual(pd.read_csv(output, encoding="utf-8-sig")["作者ID"].tolist(), [11, 22])
+
+        queries = [json.loads(call.kwargs["params"]["input_json"]) for call in mock_get.call_args_list]
+        self.assertEqual([query["cursor"] for query in queries], ["*", "next"])
+        for query in queries:
+            self.assertEqual(query["filter"], 0)
+            self.assertIs(query["use_review_quality"], False)
+            self.assertEqual(query["date_range_end"] - query["date_range_start"], 7 * 86400)
 
     def test_version_is_semantic_version(self):
         self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")

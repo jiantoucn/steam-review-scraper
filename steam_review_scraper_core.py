@@ -730,9 +730,14 @@ def run_cli(argv=None):
             for k, v in PURCHASE_TYPES.items():
                 if v == cfg.get('purchase_type'):
                     args.purchase_type = k; break
-            for k, v in FILTER_TYPES.items():
-                if v == cfg.get('filter_type'):
-                    args.filter = k; break
+            filter_label = cfg.get('filter_type')
+            if filter_label in ('按点赞数', 'Helpful votes'):
+                args.filter = 'votes'
+            else:
+                for key, label in FILTER_TYPES.items():
+                    if label == filter_label:
+                        args.filter = key
+                        break
             for k, v in SORT_DIRECTIONS.items():
                 if v == cfg.get('sort_direction'):
                     args.sort = k; break

@@ -39,12 +39,12 @@ An unofficial GUI Steam user review scraper. It supports multiple languages, fil
 
 ### 下载
 
-普通用户建议从仓库的 [Releases](../../releases) 页面下载：
-
-当前版本：`v1.1.1`
+从 [最新 Release](https://github.com/jiantoucn/steam-review-scraper/releases/latest) 下载 Windows 图形界面和校验文件。
 
 - `steam-review-scraper-vX.Y.Z.exe`：图形界面版本
 - `SHA256SUMS.txt`：发布文件的 SHA-256 校验值
+
+抓取评测需要 **v1.1.2 或更新版本**。Steam 已停用旧版使用的 `/appreviews` 接口。新版通过 Steamworks 的 `IUserReviewsService/GetAppReviews` 读取公开评测，无需 API Key。详见 [Steamworks 接口文档](https://partner.steamgames.com/doc/webapi/IUserReviewsService#GetAppReviews)。
 
 ### 从源码运行
 
@@ -59,6 +59,21 @@ python -m pip install -r requirements.txt
 ```bash
 python steam_review_scraper_gui.py
 ```
+
+### 命令行
+
+CLI 和图形界面共用评测抓取逻辑。CLI 从源码运行，适合脚本调用和无交互任务。
+
+```bash
+python steam_review_scraper_cli.py --version
+python steam_review_scraper_cli.py --help
+python steam_review_scraper_cli.py --app-id 4703050 --max-reviews 10 --output groove-core-demo.csv
+```
+
+- 将 `--max-reviews` 设为 `0` 可抓取全部匹配评测。
+- `--language schinese` 可筛选简体中文，`--day-range 30` 可筛选最近 30 天发布的评测。
+- `--filter votes` 采用 Steam 的加权有用度决定抓取顺序，`--sort` 控制导出时按发布日期升序或降序。
+- 重复使用同一个输出路径并加上 `--incremental`，可将新评测合并进已有导出。
 
 默认输出目录为程序旁边的 `reviews/`，默认文件名格式为：
 
@@ -95,7 +110,7 @@ python -m pip install -r requirements-build.txt
 python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
 ```
 
-构建结果位于 `dist/`。
+本地构建结果为 `dist/steam-review-scraper.exe`。从源码目录运行时，可用标题栏或 CLI 的 `--version` 核对版本。
 
 ### 自动化测试与发布
 
@@ -119,6 +134,7 @@ python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
 ```text
 steam_review_scraper_core.py    核心 API、处理和导出逻辑
 steam_review_scraper_gui.py     tkinter 图形界面
+steam_review_scraper_cli.py     从源码运行的 CLI 入口
 steam_review_scraper_version.py 项目版本号的唯一来源
 test_steam_review_scraper.py    离线测试和可选网络测试
 steam-review-scraper.spec       GUI PyInstaller 配置
@@ -157,12 +173,12 @@ CHANGELOG.md                    版本更新记录
 
 ### Download
 
-Most users should download a prebuilt binary from [Releases](../../releases):
-
-Current version: `v1.1.1`
+Download the Windows GUI and its checksum from the [latest Release](https://github.com/jiantoucn/steam-review-scraper/releases/latest).
 
 - `steam-review-scraper-vX.Y.Z.exe`: graphical interface
 - `SHA256SUMS.txt`: SHA-256 checksums for the release files
+
+Review scraping requires **v1.1.2 or later**. Steam retired the `/appreviews` endpoint used by older builds. The current release fetches public reviews through Steamworks `IUserReviewsService/GetAppReviews` without requiring an API key. See the [Steamworks API documentation](https://partner.steamgames.com/doc/webapi/IUserReviewsService#GetAppReviews).
 
 ### Run from source
 
@@ -177,6 +193,21 @@ Launch the GUI:
 ```bash
 python steam_review_scraper_gui.py
 ```
+
+### Command line
+
+The CLI shares the review scraper with the GUI. Run it from source in scripts or other non-interactive jobs.
+
+```bash
+python steam_review_scraper_cli.py --version
+python steam_review_scraper_cli.py --help
+python steam_review_scraper_cli.py --app-id 4703050 --max-reviews 10 --output groove-core-demo.csv
+```
+
+- Set `--max-reviews 0` to fetch all matching reviews.
+- Use `--language english` for English reviews or `--day-range 30` for reviews posted in the past 30 days.
+- `--filter votes` fetches reviews by Steam's weighted helpfulness. `--sort` controls whether the export lists the oldest or newest reviews first.
+- Add `--incremental` and reuse the same output path to merge new reviews into an existing export.
 
 The default output directory is `reviews/` beside the application. Default filenames use:
 
@@ -213,7 +244,7 @@ Build the Windows GUI application:
 python -m PyInstaller --clean --noconfirm steam-review-scraper.spec
 ```
 
-Build outputs are written to `dist/`.
+The local build is written to `dist/steam-review-scraper.exe`. Check the GUI title bar or the source CLI's `--version` to confirm which version you are running.
 
 ### Automated testing and releases
 
@@ -237,6 +268,7 @@ The workflow reads `steam_review_scraper_version.py`, uses the matching bilingua
 ```text
 steam_review_scraper_core.py    Shared API, processing, and export logic
 steam_review_scraper_gui.py     tkinter GUI
+steam_review_scraper_cli.py     CLI entry point for use from source
 steam_review_scraper_version.py Single source of truth for the project version
 test_steam_review_scraper.py    Offline tests and optional network smoke test
 steam-review-scraper.spec       GUI PyInstaller configuration

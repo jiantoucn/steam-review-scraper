@@ -8,6 +8,22 @@ All notable changes to `steam-review-scraper` are documented in this file.
 
 This project follows [Semantic Versioning](https://semver.org/).
 
+## [1.1.3] - 2026-11-30
+
+### 中文
+
+#### 修复
+
+- CLI 兼容旧配置里的「按点赞数」，并在帮助中说明 `--filter votes` 使用 Steam 的加权有用度。
+- 更新中英 README 和项目维护说明，补充新版评测接口和 CLI 源码用法。
+
+### English
+
+#### Fixed
+
+- Restored CLI compatibility with legacy Helpful Votes settings and documented Steam's weighted helpfulness sort in CLI help.
+- Updated the bilingual README and maintainer notes for the new reviews API and running the CLI from source.
+
 ## [1.1.2] - 2026-11-30
 
 ### 中文
@@ -140,6 +156,7 @@ This project follows [Semantic Versioning](https://semver.org/).
 - Added GitHub Actions for CI, scheduled network testing, tag-driven releases, SHA-256 checksums, and build provenance attestations.
 - Added one-click releases from the GitHub Actions page, including automatic version detection and tag creation.
 
+[1.1.2]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/jiantoucn/steam-review-scraper/compare/v1.0.0...v1.0.1
